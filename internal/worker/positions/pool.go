@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -126,11 +128,19 @@ func (p *Pool) process(ctx context.Context, job *queuedTrip) {
 	requestCtx, span := p.tracer.Start(requestCtx, "positions.process",
 		trace.WithNewRoot(), trace.WithLinks(trace.Link{SpanContext: job.scanSpan}))
 	defer span.End()
+	defer func() {
+		p.mu.Lock()
+		delete(p.pending, job.trip.ID)
+		p.mu.Unlock()
+		if value := recover(); value != nil {
+			err := fmt.Errorf("position worker panic: %v", value)
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "position worker panic")
+			p.logger.ErrorContext(requestCtx, "position worker panic",
+				"trip_id", job.trip.ID.String(), "error", err, "stack", string(debug.Stack()))
+		}
+	}()
 	p.requester.Request(requestCtx, job.trip)
-
-	p.mu.Lock()
-	delete(p.pending, job.trip.ID)
-	p.mu.Unlock()
 }
 
 func (p *Pool) claim(job *queuedTrip) bool {

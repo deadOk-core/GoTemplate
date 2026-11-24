@@ -36,9 +36,13 @@ func NewRequester(gateway pushGateway, logger *slog.Logger, meter metric.Meter) 
 
 func (r *Requester) Request(ctx context.Context, trip model.StaleTrip) {
 	started := time.Now()
+	result := "error"
+	defer func() {
+		r.recordResult(ctx, result)
+		r.duration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(attribute.String("result", result)))
+	}()
 	err := r.gateway.RequestPosition(ctx, trip.DriverID, trip.ID)
-	duration := time.Since(started).Seconds()
-	result := "success"
+	result = "success"
 	if err != nil {
 		result = "error"
 		span := trace.SpanFromContext(ctx)
@@ -46,8 +50,6 @@ func (r *Requester) Request(ctx context.Context, trip model.StaleTrip) {
 		span.SetStatus(codes.Error, "position request failed")
 		r.logger.WarnContext(ctx, "request trip position failed", "trip_id", trip.ID.String(), "error", err)
 	}
-	r.recordResult(ctx, result)
-	r.duration.Record(ctx, duration, metric.WithAttributes(attribute.String("result", result)))
 }
 
 func (r *Requester) recordResult(ctx context.Context, result string) {

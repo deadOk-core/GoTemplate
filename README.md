@@ -236,7 +236,7 @@ make test-integration # PostgreSQL, тег integration, -race -count=2
 make migrate         # применить все миграции
 make migrate-down    # откатить одну миграцию
 make migrate-status  # показать статус миграций
-go build ./...       # проверить сборку
+make build           # собрать bin/trip-service
 ```
 
 Для форматирования: `golangci-lint fmt ./...` (`gofumpt` и `gci`).

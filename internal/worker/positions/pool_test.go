@@ -331,6 +331,72 @@ func TestPoolContinuesAfterPushErrorAndAppliesTaskTimeout(t *testing.T) {
 	assert.Contains(t, f.logs.String(), "context deadline exceeded")
 }
 
+func TestPoolRecoversAndReschedulesAfterPushPanic(t *testing.T) {
+	f := newPoolFixture(t, 1, 3, time.Minute)
+	failed, next := newTrip(), newTrip()
+	requestContext := make(chan context.Context, 1)
+	nextStarted := make(chan struct{})
+	release := make(chan struct{})
+	first := f.gateway.EXPECT().RequestPosition(gomock.Any(), failed.DriverID, failed.ID).
+		DoAndReturn(func(ctx context.Context, _, _ uuid.UUID) error {
+			requestContext <- ctx
+			panic("push transport panic")
+		})
+	second := f.gateway.EXPECT().RequestPosition(gomock.Any(), next.DriverID, next.ID).
+		DoAndReturn(func(ctx context.Context, _, _ uuid.UUID) error {
+			close(nextStarted)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}).After(first)
+	f.gateway.EXPECT().RequestPosition(gomock.Any(), failed.DriverID, failed.ID).Return(nil).After(second)
+
+	f.scan(t, failed, next)
+	waitValue(t, f.ctx, nextStarted)
+	assert.ErrorIs(t, waitValue(t, f.ctx, requestContext).Err(), context.Canceled)
+	f.scan(t, failed)
+	f.scan(t)
+	assert.Equal(t, map[string]int64{resultError: 1}, f.results(t, positionRequestsMetric))
+	assert.EqualValues(t, 1, f.gauge(t, activeWorkersMetric))
+	assert.EqualValues(t, 1, f.gauge(t, queueSizeMetric))
+	close(release)
+	f.stop(t)
+
+	assert.Equal(t, map[string]int64{resultSuccess: 2, resultError: 1}, f.results(t, positionRequestsMetric))
+	assert.Zero(t, f.gauge(t, activeWorkersMetric))
+	assert.Zero(t, f.gauge(t, queueSizeMetric))
+	var record map[string]any
+	require.NoError(t, json.Unmarshal(f.logs.Bytes(), &record))
+	assert.Equal(t, "ERROR", record["level"])
+	assert.Equal(t, "trip-service", record["service"])
+	assert.Equal(t, failed.ID.String(), record["trip_id"])
+	assert.Contains(t, record["error"], "push transport panic")
+	assert.NotEmpty(t, record["stack"])
+	assert.NotEmpty(t, record["trace_id"])
+	assert.NotEmpty(t, record["span_id"])
+	var errorSpans int
+	for _, span := range f.spans.Ended() {
+		if span.Name() == "positions.process" && span.Status().Code == codes.Error {
+			errorSpans++
+			require.NotEmpty(t, span.Events())
+		}
+	}
+	assert.Equal(t, 1, errorSpans)
+	duration := collectMetric(t, f.reader, "tripgo.position_requests.duration")
+	histogram, ok := duration.Data.(metricdata.Histogram[float64])
+	require.True(t, ok)
+	results := make(map[string]uint64)
+	for _, point := range histogram.DataPoints {
+		result, exists := point.Attributes.Value(attribute.Key("result"))
+		require.True(t, exists)
+		results[result.AsString()] = point.Count
+	}
+	assert.Equal(t, map[string]uint64{resultSuccess: 2, resultError: 1}, results)
+}
+
 func TestPoolDoesNotOverlapScans(t *testing.T) {
 	f := newPoolFixture(t, 1, 1, time.Minute)
 	entered := make(chan struct{})
