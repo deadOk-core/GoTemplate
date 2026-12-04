@@ -1,5 +1,7 @@
 .PHONY: build generate run test lint test-integration migrate migrate-down migrate-status
 
+PROTOC ?= protoc
+
 generate:
 	go tool oapi-codegen \
 	-generate types,chi-server \
@@ -8,6 +10,17 @@ generate:
 	-o internal/generated/api.gen.go \
 	contracts/openapi/trip-service.openapi.yaml
 	go generate ./internal/...
+	mkdir -p internal/generated
+	$(PROTOC) \
+	--plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" \
+	--plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" \
+	--go_out=internal/generated --go_opt=paths=source_relative \
+	--go_opt=Mpush/v1/push.proto=github.com/deadOk-core/GoTemplate/internal/generated/push/v1 \
+	--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+	--go-grpc_opt=Mpush/v1/push.proto=github.com/deadOk-core/GoTemplate/internal/generated/push/v1 \
+	-I contracts/proto \
+	contracts/proto/trip/v1/trip_service.proto \
+	contracts/proto/push/v1/push.proto
 
 build:
 	go build -o bin/trip-service ./cmd/trip-service

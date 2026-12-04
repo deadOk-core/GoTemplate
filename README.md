@@ -26,13 +26,15 @@ Push Service.
 
 - Go 1.27.1;
 - GNU Make;
+- `protoc` 33.0 для генерации protobuf;
 - Docker;
 - `tripgoctl` и `kubectl`;
 - WSL/Linux shell для команд `Makefile`;
 - `golangci-lint` с поддержкой конфигурации v2; проверено на версии 2.15.0;
 - C-компилятор и включённый CGO для тестов с `-race` (в Ubuntu — GCC).
 
-`oapi-codegen`, `goose` и `mockgen` закреплены в секции `tool` файла `go.mod`
+`oapi-codegen`, `goose`, `mockgen`, `protoc-gen-go` и `protoc-gen-go-grpc`
+закреплены в секции `tool` файла `go.mod`
 и запускаются через `go tool`; отдельная глобальная установка не нужна.
 
 ## Конфигурация
@@ -241,6 +243,16 @@ make build           # собрать bin/trip-service
 
 Для форматирования: `golangci-lint fmt ./...` (`gofumpt` и `gci`).
 Сгенерированные файлы коммитятся; вручную они не редактируются.
+
+`make generate` также генерирует protobuf-сообщения и gRPC-интерфейсы поездок
+и Push Service в `internal/generated/trip/v1` и `internal/generated/push/v1`.
+Плагины запускаются из Go-модуля, глобальная установка плагинов не нужна.
+Сам `protoc` устанавливается отдельно из
+[официального релиза 33.0](https://github.com/protocolbuffers/protobuf/releases/tag/v33.0).
+Если он не в PATH, передайте путь: `make generate PROTOC=/путь/к/protoc`.
+Контракт Push Service сохранён без изменений; локальный Go-путь задаётся
+параметрами `Mpush/v1/push.proto` в Makefile. Реализация gRPC-сервера
+добавляется на следующих этапах ЛР4.
 
 Unit-тестам БД не нужна. Домен проверяется table-driven тестами, usecase — с
 `gomock` для репозитория и менеджера транзакций, хендлеры — через `httptest` с
