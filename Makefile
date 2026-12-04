@@ -1,13 +1,16 @@
-.PHONY: generate run test lint test-integration migrate migrate-down migrate-status
+.PHONY: build generate run test lint test-integration migrate migrate-down migrate-status
 
 generate:
 	go tool oapi-codegen \
 	-generate types,chi-server \
-	-include-operation-ids createTrip,getTrip,finishTrip,health,ready \
+	-include-operation-ids createTrip,getTrip,finishTrip,createTripPosition,listTripPositions,health,ready \
 	-package api \
 	-o internal/generated/api.gen.go \
 	contracts/openapi/trip-service.openapi.yaml
 	go generate ./internal/...
+
+build:
+	go build -o bin/trip-service ./cmd/trip-service
 
 run:
 	@set -a; . ./.env; set +a; go run ./cmd/trip-service
