@@ -73,8 +73,8 @@ OTLP, уровень логов, длительности и размеры пу
 
 Команды выполняются из корня проекта в WSL:
 
-В `environment.toml` выбрана ЛР3 с компонентами `postgres`, `observability`
-и `push`. Перед запуском окружения проверьте, что Docker daemon доступен из WSL.
+В `environment.toml` выбрана ЛР4 с компонентами `postgres`, `observability`
+`push` и `redpanda`. Перед запуском окружения проверьте, что Docker daemon доступен из WSL.
 
 ```bash
 tripgoctl cluster start
@@ -337,7 +337,7 @@ GOMAXPROCS=2 go build -p 1 ./...
 её запись в канале. Если очередь заполнена, сканер продолжает обход,
 записывает `Warn` и увеличивает `tripgo.stale_checks{result="dropped"}`.
 Если поездка всё ещё устарела, она снова попадёт в выборку на следующем тике.
-Для каждой взятой задачи воркер делает одну HTTP-попытку `REQUEST_POSITION`.
+Для каждой взятой задачи воркер делает одну попытку `REQUEST_POSITION` через выбранный транспорт.
 
 | Переменная | Значение по умолчанию | Назначение |
 |---|---|---|
@@ -345,7 +345,9 @@ GOMAXPROCS=2 go build -p 1 ./...
 | `POSITION_STALE_AFTER` | `60s` | допустимое время без новой координаты |
 | `POSITION_WORKERS` | `4` | число воркеров |
 | `POSITION_QUEUE_SIZE` | `100` | ёмкость очереди |
-| `PUSH_HTTP_URL` | адрес из `.env` | обязательный базовый HTTP-адрес Push Service |
+| `PUSH_TRANSPORT` | `grpc` | транспорт Push Service: `grpc` или `http` |
+| `PUSH_GRPC_ADDR` | адрес из `.env` | обязателен для gRPC push |
+| `PUSH_HTTP_URL` | адрес из `.env` | обязателен только для HTTP push |
 | `PUSH_REQUEST_TIMEOUT` | `1s` | предел одной попытки |
 | `PUSH_ADMIN_URL` | адрес админки заглушки | ручная проверка задержки, приложение его не читает |
 
@@ -562,3 +564,44 @@ kubectl delete -f deploy/trip-service.yaml
 kubectl delete secret trip-service-config --namespace tripgo-lab-01
 tripgoctl environment stop
 ```
+
+## gRPC — ЛР4
+
+HTTP и gRPC вызывают одни и те же экземпляры usecase. gRPC слушает обязательный
+`GRPC_ADDR` из env, например `:9091`. Доступны CreateTrip, GetTrip, FinishTrip,
+AddPosition и ListPositions сервиса `tripgo.trip.v1.TripService`.
+Включены reflection и `grpc.health.v1.Health`.
+
+| Ошибка | gRPC-код |
+|---|---|
+| Валидация | INVALID_ARGUMENT |
+| Поездка не найдена | NOT_FOUND |
+| Поездка завершена | FAILED_PRECONDITION |
+| Водитель занят | ALREADY_EXISTS |
+| Внутренняя ошибка | INTERNAL |
+
+У ListPositions границы from/to включительные, limit=0 означает весь результат.
+Сервер проверяет UUID, наличие сообщений и Timestamp; бизнес-правила остаются
+в usecase. INTERNAL не раскрывает детали клиенту, исходная ошибка записывается
+в лог. Паника перехватывается interceptor’ом, запрос получает INTERNAL.
+
+```bash
+grpcurl -plaintext localhost:9091 list
+grpcurl -plaintext -d '{"service":"tripgo.trip.v1.TripService"}' localhost:9091 grpc.health.v1.Health/Check
+grpcurl -plaintext -d '{"trip_id":"<UUID>"}' localhost:9091 tripgo.trip.v1.TripService/GetTrip
+```
+
+По умолчанию Push Service использует gRPC (`PUSH_TRANSPORT=grpc`), адрес берётся
+из `PUSH_GRPC_ADDR`. HTTP-адаптер сохранён и включается `PUSH_TRANSPORT=http`;
+тогда требуется `PUSH_HTTP_URL`. Названия переменных курса сохранены.
+ClientConn и stub создаются один раз и переиспользуются; каждый SendPush
+ограничен `PUSH_REQUEST_TIMEOUT` через context.WithTimeout. Автоматические
+прикладные ретраи не добавлены. UNAVAILABLE, DEADLINE_EXCEEDED и RESOURCE_EXHAUSTED
+различаются по коду в логах и метрике `rpc.client.duration`.
+
+Interceptor’ы создают спаны и метрики `rpc.server.duration`/`rpc.client.duration`
+в секундах с `rpc.method` и `rpc.grpc.status_code`, переносят W3C TraceContext
+через metadata. При SIGINT/SIGTERM HTTP Shutdown и gRPC GracefulStop запускаются
+параллельно. После завершения запросов останавливаются сканер и воркеры,
+закрываются push-клиент, телеметрия и БД. Общий предел — SHUTDOWN_TIMEOUT;
+по его истечении процесс завершается с ошибкой. grpc.Stop не используется.

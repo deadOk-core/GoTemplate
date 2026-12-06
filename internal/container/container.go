@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,8 +14,13 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/deadOk-core/GoTemplate/internal/config"
-	"github.com/deadOk-core/GoTemplate/internal/gateway/push"
 	api "github.com/deadOk-core/GoTemplate/internal/generated"
+	grpcapi "github.com/deadOk-core/GoTemplate/internal/grpc"
+	grpcadd "github.com/deadOk-core/GoTemplate/internal/grpc/trip/addposition"
+	grpccreate "github.com/deadOk-core/GoTemplate/internal/grpc/trip/create"
+	grpcfinish "github.com/deadOk-core/GoTemplate/internal/grpc/trip/finish"
+	grpcget "github.com/deadOk-core/GoTemplate/internal/grpc/trip/get"
+	grpclist "github.com/deadOk-core/GoTemplate/internal/grpc/trip/listpositions"
 	httpapi "github.com/deadOk-core/GoTemplate/internal/http"
 	httpmiddleware "github.com/deadOk-core/GoTemplate/internal/http/middleware"
 	createhandler "github.com/deadOk-core/GoTemplate/internal/http/trip/create"
@@ -36,10 +42,11 @@ import (
 
 type Container struct {
 	Server            *http.Server
+	GRPCServer        *grpcapi.Server
 	pool              *pgxpool.Pool
 	Logger            *slog.Logger
 	shutdownTelemetry func(context.Context) error
-	pushGateway       *push.Gateway
+	closePush         func() error
 	stopScanner       context.CancelFunc
 	stopWorkers       context.CancelFunc
 	positionsDone     <-chan struct{}
@@ -57,9 +64,13 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, fmt.Errorf("setup telemetry: %w", err)
 	}
 	var pool *pgxpool.Pool
+	var closePush func() error
 	initialized := false
 	defer func() {
 		if !initialized {
+			if closePush != nil {
+				_ = closePush()
+			}
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 			defer cancel()
 			if err := shutdownTelemetry(cleanupCtx); err != nil {
@@ -90,7 +101,11 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	pushGateway := push.NewGateway(cfg.Push.HTTPURL, cfg.Push.RequestTimeout)
+	pushGateway, closeGateway, err := newPushGateway(cfg.Push, logger)
+	if err != nil {
+		return nil, err
+	}
+	closePush = closeGateway
 	positionsMeter := otel.Meter("trip-service/positions")
 	savedPositions, err := positionsMeter.Int64Counter("tripgo.positions.saved", metric.WithUnit("{position}"))
 	if err != nil {
@@ -156,6 +171,15 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
+	grpcServer, err := grpcapi.NewServer(
+		grpccreate.NewHandler(createUseCase), grpcget.NewHandler(getUseCase),
+		grpcfinish.NewHandler(finishUseCase), grpcadd.NewHandler(createPositionUseCase),
+		grpclist.NewHandler(listPositionsUseCase), logger, otel.Meter("trip-service/grpc"), otel.Tracer("trip-service/grpc"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	pollingCtx := context.WithoutCancel(ctx)
 	scanCtx, stopScanner := context.WithCancel(pollingCtx)
 	workerCtx, stopWorkers := context.WithCancel(pollingCtx)
@@ -168,10 +192,11 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	initialized = true
 	return &Container{
 		Server:            server,
+		GRPCServer:        grpcServer,
 		pool:              pool,
 		Logger:            logger,
 		shutdownTelemetry: shutdownTelemetry,
-		pushGateway:       pushGateway,
+		closePush:         closePush,
 		stopScanner:       stopScanner,
 		stopWorkers:       stopWorkers,
 		positionsDone:     positionsDone,
@@ -187,12 +212,12 @@ func (c *Container) Close(ctx context.Context) error {
 		c.stopWorkers()
 		<-c.positionsDone
 	}
-	c.pushGateway.CloseIdleConnections()
+	pushErr := c.closePush()
 
 	// The final metric collection still needs the pool for the active trips gauge.
 	defer c.pool.Close()
 	if err := c.shutdownTelemetry(ctx); err != nil {
-		return fmt.Errorf("shutdown telemetry: %w", err)
+		return errors.Join(pushErr, fmt.Errorf("shutdown telemetry: %w", err))
 	}
-	return ctx.Err()
+	return errors.Join(pushErr, ctx.Err())
 }

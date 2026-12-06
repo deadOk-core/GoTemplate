@@ -13,6 +13,9 @@ import (
 )
 
 const (
+	grpcAddrEnv               = "GRPC_ADDR"
+	pushGRPCAddrEnv           = "PUSH_GRPC_ADDR"
+	pushTransportEnv          = "PUSH_TRANSPORT"
 	databaseMaxConnsEnv       = "DATABASE_MAX_CONNS"
 	databaseMinConnsEnv       = "DATABASE_MIN_CONNS"
 	serviceNameEnv            = "OTEL_SERVICE_NAME"
@@ -33,6 +36,9 @@ func setValidEnv(t *testing.T) {
 
 	values := map[string]string{
 		"HTTP_ADDR":                  ":8080",
+		grpcAddrEnv:                  ":9091",
+		pushTransportEnv:             config.PushTransportHTTP,
+		pushGRPCAddrEnv:              "localhost:9095",
 		"LOG_LEVEL":                  "info",
 		"SHUTDOWN_TIMEOUT":           "10s",
 		"DATABASE_URL":               "postgres://test@localhost/test",
@@ -69,6 +75,7 @@ func TestLoad(t *testing.T) {
 
 	want := config.Config{
 		HTTPAddr:        ":8080",
+		GRPCAddr:        ":9091",
 		LogLevel:        slog.LevelInfo,
 		ShutdownTimeout: 10 * time.Second,
 		Database: config.DatabaseConfig{
@@ -86,6 +93,7 @@ func TestLoad(t *testing.T) {
 			QueueSize:     100,
 		},
 		Push: config.PushConfig{
+			Transport:      config.PushTransportHTTP,
 			HTTPURL:        &url.URL{Scheme: "http", Host: "localhost:8090"},
 			RequestTimeout: time.Second,
 		},

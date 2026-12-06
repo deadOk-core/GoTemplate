@@ -11,6 +11,7 @@ import (
 
 type Config struct {
 	HTTPAddr        string
+	GRPCAddr        string
 	ServiceName     string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
@@ -35,6 +36,11 @@ func Load() (Config, error) {
 	var err error
 
 	cfg.HTTPAddr, err = required("HTTP_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.GRPCAddr, err = grpcAddress("GRPC_ADDR", true)
 	if err != nil {
 		return Config{}, err
 	}
