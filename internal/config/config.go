@@ -18,6 +18,7 @@ type Config struct {
 	Database        DatabaseConfig
 	Positions       PositionsConfig
 	Push            PushConfig
+	Broker          BrokerConfig
 	OTLPEndpoint    string
 	OTLPProtocol    string
 }
@@ -156,6 +157,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.Push, err = loadPushConfig()
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.Broker, err = loadBrokerConfig()
 	if err != nil {
 		return Config{}, err
 	}

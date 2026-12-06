@@ -28,9 +28,11 @@ import (
 	finishhandler "github.com/deadOk-core/GoTemplate/internal/http/trip/finish"
 	gethandler "github.com/deadOk-core/GoTemplate/internal/http/trip/get"
 	listpositionshandler "github.com/deadOk-core/GoTemplate/internal/http/trip/listpositions"
+	"github.com/deadOk-core/GoTemplate/internal/infra/kafka"
 	"github.com/deadOk-core/GoTemplate/internal/infra/postgres"
 	"github.com/deadOk-core/GoTemplate/internal/infra/postgres/transaction"
 	"github.com/deadOk-core/GoTemplate/internal/infra/telemetry"
+	"github.com/deadOk-core/GoTemplate/internal/producer/tripcompleted"
 	triprepository "github.com/deadOk-core/GoTemplate/internal/repository/trip"
 	createusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/create"
 	createpositionusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/createposition"
@@ -47,6 +49,7 @@ type Container struct {
 	Logger            *slog.Logger
 	shutdownTelemetry func(context.Context) error
 	closePush         func() error
+	closeBroker       func() error
 	stopScanner       context.CancelFunc
 	stopWorkers       context.CancelFunc
 	positionsDone     <-chan struct{}
@@ -65,9 +68,13 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 	var pool *pgxpool.Pool
 	var closePush func() error
+	var closeBroker func() error
 	initialized := false
 	defer func() {
 		if !initialized {
+			if closeBroker != nil {
+				_ = closeBroker()
+			}
 			if closePush != nil {
 				_ = closePush()
 			}
@@ -122,11 +129,17 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	writer := kafka.NewWriter(cfg.Broker)
+	closeBroker = writer.Close
+	publisher, err := tripcompleted.NewPublisher(writer, cfg.Broker.EventsTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/events"), otel.Tracer("trip-service/events"))
+	if err != nil {
+		return nil, err
+	}
 	txManager := transaction.NewTransactionManager(pool)
 
 	createUseCase := createusecase.NewUseCase(repository, txManager, logger, created)
 	getUseCase := getusecase.NewUseCase(repository)
-	finishUseCase := finishusecase.NewUseCase(repository, txManager, logger, completed)
+	finishUseCase := finishusecase.NewUseCase(repository, txManager, logger, completed, publisher)
 	createPositionUseCase := createpositionusecase.NewUseCase(repository, txManager, positionPool, savedPositions)
 	listPositionsUseCase := listpositionsusecase.NewUseCase(repository)
 
@@ -197,6 +210,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		Logger:            logger,
 		shutdownTelemetry: shutdownTelemetry,
 		closePush:         closePush,
+		closeBroker:       closeBroker,
 		stopScanner:       stopScanner,
 		stopWorkers:       stopWorkers,
 		positionsDone:     positionsDone,
@@ -212,7 +226,7 @@ func (c *Container) Close(ctx context.Context) error {
 		c.stopWorkers()
 		<-c.positionsDone
 	}
-	pushErr := c.closePush()
+	pushErr := errors.Join(c.closePush(), c.closeBroker())
 
 	// The final metric collection still needs the pool for the active trips gauge.
 	defer c.pool.Close()

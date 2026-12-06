@@ -13,6 +13,9 @@ import (
 )
 
 const (
+	brokerBrokersEnv          = "BROKER_BROKERS"
+	tripEventsTopicEnv        = "TRIP_EVENTS_TOPIC"
+	brokerTimeoutEnv          = "BROKER_REQUEST_TIMEOUT"
 	grpcAddrEnv               = "GRPC_ADDR"
 	pushGRPCAddrEnv           = "PUSH_GRPC_ADDR"
 	pushTransportEnv          = "PUSH_TRANSPORT"
@@ -36,6 +39,9 @@ func setValidEnv(t *testing.T) {
 
 	values := map[string]string{
 		"HTTP_ADDR":                  ":8080",
+		brokerBrokersEnv:             "localhost:19092",
+		tripEventsTopicEnv:           "trip.events.v1",
+		brokerTimeoutEnv:             "",
 		grpcAddrEnv:                  ":9091",
 		pushTransportEnv:             config.PushTransportHTTP,
 		pushGRPCAddrEnv:              "localhost:9095",
@@ -97,6 +103,7 @@ func TestLoad(t *testing.T) {
 			HTTPURL:        &url.URL{Scheme: "http", Host: "localhost:8090"},
 			RequestTimeout: time.Second,
 		},
+		Broker:       config.BrokerConfig{Brokers: []string{"localhost:19092"}, EventsTopic: "trip.events.v1", RequestTimeout: 5 * time.Second},
 		ServiceName:  "trip-service",
 		OTLPEndpoint: "http://localhost:4318",
 		OTLPProtocol: "http/protobuf",
