@@ -33,8 +33,10 @@ import (
 	"github.com/deadOk-core/GoTemplate/internal/infra/postgres/transaction"
 	"github.com/deadOk-core/GoTemplate/internal/infra/telemetry"
 	"github.com/deadOk-core/GoTemplate/internal/producer/tripcompleted"
+	"github.com/deadOk-core/GoTemplate/internal/repository/processedcommands"
 	triprepository "github.com/deadOk-core/GoTemplate/internal/repository/trip"
 	createusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/create"
+	"github.com/deadOk-core/GoTemplate/internal/usecase/trip/createcommand"
 	createpositionusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/createposition"
 	finishusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/finish"
 	getusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/get"
@@ -45,6 +47,7 @@ import (
 type Container struct {
 	Server            *http.Server
 	GRPCServer        *grpcapi.Server
+	CommandCreator    *createcommand.UseCase
 	pool              *pgxpool.Pool
 	Logger            *slog.Logger
 	shutdownTelemetry func(context.Context) error
@@ -138,6 +141,8 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	txManager := transaction.NewTransactionManager(pool)
 
 	createUseCase := createusecase.NewUseCase(repository, txManager, logger, created)
+	commandRepository := processedcommands.NewRepository(pool, cfg.Database.QueryTimeout)
+	commandCreator := createcommand.NewUseCase(createUseCase, commandRepository)
 	getUseCase := getusecase.NewUseCase(repository)
 	finishUseCase := finishusecase.NewUseCase(repository, txManager, logger, completed, publisher)
 	createPositionUseCase := createpositionusecase.NewUseCase(repository, txManager, positionPool, savedPositions)
@@ -206,6 +211,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	return &Container{
 		Server:            server,
 		GRPCServer:        grpcServer,
+		CommandCreator:    commandCreator,
 		pool:              pool,
 		Logger:            logger,
 		shutdownTelemetry: shutdownTelemetry,
