@@ -9,9 +9,13 @@ import (
 )
 
 type BrokerConfig struct {
-	Brokers        []string
-	EventsTopic    string
-	RequestTimeout time.Duration
+	Brokers          []string
+	EventsTopic      string
+	CommandsTopic    string
+	CommandsDLQTopic string
+	ConsumerGroup    string
+	ConsumerWorkers  int
+	RequestTimeout   time.Duration
 }
 
 func loadBrokerConfig() (BrokerConfig, error) {
@@ -40,5 +44,21 @@ func loadBrokerConfig() (BrokerConfig, error) {
 	if err != nil {
 		return BrokerConfig{}, err
 	}
-	return BrokerConfig{Brokers: brokers, EventsTopic: topic, RequestTimeout: timeout}, nil
+	commandsTopic, err := required("TRIP_COMMANDS_TOPIC")
+	if err != nil {
+		return BrokerConfig{}, err
+	}
+	dlqTopic, err := required("TRIP_COMMANDS_DLQ_TOPIC")
+	if err != nil {
+		return BrokerConfig{}, err
+	}
+	group, err := required("CONSUMER_GROUP")
+	if err != nil {
+		return BrokerConfig{}, err
+	}
+	workers, err := positiveIntOrDefault("CONSUMER_WORKERS", 3)
+	if err != nil {
+		return BrokerConfig{}, err
+	}
+	return BrokerConfig{Brokers: brokers, EventsTopic: topic, CommandsTopic: commandsTopic, CommandsDLQTopic: dlqTopic, ConsumerGroup: group, ConsumerWorkers: workers, RequestTimeout: timeout}, nil
 }

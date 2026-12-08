@@ -15,6 +15,10 @@ import (
 const (
 	brokerBrokersEnv          = "BROKER_BROKERS"
 	tripEventsTopicEnv        = "TRIP_EVENTS_TOPIC"
+	tripCommandsTopicEnv      = "TRIP_COMMANDS_TOPIC"
+	tripCommandsDLQTopicEnv   = "TRIP_COMMANDS_DLQ_TOPIC"
+	consumerGroupEnv          = "CONSUMER_GROUP"
+	consumerWorkersEnv        = "CONSUMER_WORKERS"
 	brokerTimeoutEnv          = "BROKER_REQUEST_TIMEOUT"
 	grpcAddrEnv               = "GRPC_ADDR"
 	pushGRPCAddrEnv           = "PUSH_GRPC_ADDR"
@@ -41,6 +45,10 @@ func setValidEnv(t *testing.T) {
 		"HTTP_ADDR":                  ":8080",
 		brokerBrokersEnv:             "localhost:19092",
 		tripEventsTopicEnv:           "trip.events.v1",
+		tripCommandsTopicEnv:         "trip.commands.v1",
+		tripCommandsDLQTopicEnv:      "trip.commands.v1.dlq",
+		consumerGroupEnv:             testServiceName,
+		consumerWorkersEnv:           "",
 		brokerTimeoutEnv:             "",
 		grpcAddrEnv:                  ":9091",
 		pushTransportEnv:             config.PushTransportHTTP,
@@ -53,7 +61,7 @@ func setValidEnv(t *testing.T) {
 		"DATABASE_MAX_CONN_LIFETIME": "30m",
 		"DATABASE_CONNECT_TIMEOUT":   "5s",
 		"DATABASE_QUERY_TIMEOUT":     "3s",
-		serviceNameEnv:               "trip-service",
+		serviceNameEnv:               testServiceName,
 		otelEndpointEnv:              "http://localhost:4318",
 		otelProtocolEnv:              "http/protobuf",
 		otelResourceAttributesEnv:    "service.namespace=tripgo,deployment.environment=local",
@@ -103,8 +111,8 @@ func TestLoad(t *testing.T) {
 			HTTPURL:        &url.URL{Scheme: "http", Host: "localhost:8090"},
 			RequestTimeout: time.Second,
 		},
-		Broker:       config.BrokerConfig{Brokers: []string{"localhost:19092"}, EventsTopic: "trip.events.v1", RequestTimeout: 5 * time.Second},
-		ServiceName:  "trip-service",
+		Broker:       config.BrokerConfig{Brokers: []string{"localhost:19092"}, EventsTopic: "trip.events.v1", CommandsTopic: "trip.commands.v1", CommandsDLQTopic: "trip.commands.v1.dlq", ConsumerGroup: testServiceName, ConsumerWorkers: 3, RequestTimeout: 5 * time.Second},
+		ServiceName:  testServiceName,
 		OTLPEndpoint: "http://localhost:4318",
 		OTLPProtocol: "http/protobuf",
 	}
@@ -233,3 +241,7 @@ func TestLoadZeroMinConns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(0), got.Database.MinConns)
 }
+
+const (
+	testServiceName = "trip-service"
+)

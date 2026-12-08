@@ -6,7 +6,7 @@ import (
 )
 
 func (c *Container) Shutdown(ctx context.Context) error {
-	done := make(chan error, 2)
+	done := make(chan error, 3)
 	go func() {
 		err := c.Server.Shutdown(ctx)
 		if err != nil {
@@ -15,8 +15,9 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		done <- err
 	}()
 	go func() { c.GRPCServer.GracefulStop(); done <- nil }()
+	go func() { done <- c.commandConsumer.Shutdown(ctx) }()
 	var result error
-	for range 2 {
+	for range 3 {
 		select {
 		case err := <-done:
 			result = errors.Join(result, err)

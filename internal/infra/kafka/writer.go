@@ -14,9 +14,13 @@ type Writer struct {
 }
 
 func NewWriter(cfg config.BrokerConfig) *Writer {
+	return NewTopicWriter(cfg, cfg.EventsTopic)
+}
+
+func NewTopicWriter(cfg config.BrokerConfig, topic string) *Writer {
 	transport := &kafkago.Transport{DialTimeout: cfg.RequestTimeout}
 	return &Writer{transport: transport, writer: &kafkago.Writer{
-		Addr: kafkago.TCP(cfg.Brokers...), Topic: cfg.EventsTopic, Balancer: &kafkago.Hash{},
+		Addr: kafkago.TCP(cfg.Brokers...), Topic: topic, Balancer: &kafkago.Hash{},
 		RequiredAcks: kafkago.RequireAll, Async: false, MaxAttempts: 1, BatchSize: 1,
 		ReadTimeout: cfg.RequestTimeout, WriteTimeout: cfg.RequestTimeout, Transport: transport,
 		AllowAutoTopicCreation: false,

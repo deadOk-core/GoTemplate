@@ -14,10 +14,12 @@ func TestBrokerOverrides(t *testing.T) {
 	setValidEnv(t)
 	t.Setenv(brokerBrokersEnv, "broker-a:9092, [::1]:9093")
 	t.Setenv(brokerTimeoutEnv, "750ms")
+	t.Setenv(consumerWorkersEnv, "2")
 	cfg, err := config.Load()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"broker-a:9092", "[::1]:9093"}, cfg.Broker.Brokers)
 	assert.Equal(t, 750*time.Millisecond, cfg.Broker.RequestTimeout)
+	assert.Equal(t, 2, cfg.Broker.ConsumerWorkers)
 }
 
 func TestInvalidBrokerConfig(t *testing.T) {
@@ -30,6 +32,12 @@ func TestInvalidBrokerConfig(t *testing.T) {
 		{brokerBrokersEnv, "host:bad"},
 		{brokerBrokersEnv, "host:9092,"},
 		{tripEventsTopicEnv, ""},
+		{tripCommandsTopicEnv, ""},
+		{tripCommandsDLQTopicEnv, ""},
+		{consumerGroupEnv, ""},
+		{consumerWorkersEnv, "0"},
+		{consumerWorkersEnv, "-1"},
+		{consumerWorkersEnv, "bad"},
 		{brokerTimeoutEnv, "0s"},
 		{brokerTimeoutEnv, "bad"},
 	}

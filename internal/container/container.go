@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/deadOk-core/GoTemplate/internal/config"
+	"github.com/deadOk-core/GoTemplate/internal/consumer/tripcommands"
 	api "github.com/deadOk-core/GoTemplate/internal/generated"
 	grpcapi "github.com/deadOk-core/GoTemplate/internal/grpc"
 	grpcadd "github.com/deadOk-core/GoTemplate/internal/grpc/trip/addposition"
@@ -48,6 +49,7 @@ type Container struct {
 	Server            *http.Server
 	GRPCServer        *grpcapi.Server
 	CommandCreator    *createcommand.UseCase
+	commandConsumer   *tripcommands.Consumer
 	pool              *pgxpool.Pool
 	Logger            *slog.Logger
 	shutdownTelemetry func(context.Context) error
@@ -133,7 +135,8 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 
 	writer := kafka.NewWriter(cfg.Broker)
-	closeBroker = writer.Close
+	dlqWriter := kafka.NewTopicWriter(cfg.Broker, cfg.Broker.CommandsDLQTopic)
+	closeBroker = func() error { return errors.Join(writer.Close(), dlqWriter.Close()) }
 	publisher, err := tripcompleted.NewPublisher(writer, cfg.Broker.EventsTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/events"), otel.Tracer("trip-service/events"))
 	if err != nil {
 		return nil, err
@@ -198,6 +201,16 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	processor, err := tripcommands.NewProcessor(commandCreator, dlqWriter, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/commands"), otel.Tracer("trip-service/commands"))
+	if err != nil {
+		return nil, err
+	}
+	commandConsumer, err := tripcommands.NewConsumer(cfg.Broker, processor, logger)
+	if err != nil {
+		return nil, err
+	}
+	go commandConsumer.Run()
+
 	pollingCtx := context.WithoutCancel(ctx)
 	scanCtx, stopScanner := context.WithCancel(pollingCtx)
 	workerCtx, stopWorkers := context.WithCancel(pollingCtx)
@@ -212,6 +225,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		Server:            server,
 		GRPCServer:        grpcServer,
 		CommandCreator:    commandCreator,
+		commandConsumer:   commandConsumer,
 		pool:              pool,
 		Logger:            logger,
 		shutdownTelemetry: shutdownTelemetry,
@@ -224,6 +238,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 }
 
 func (c *Container) Close(ctx context.Context) error {
+	consumerErr := c.commandConsumer.Shutdown(ctx)
 	c.stopScanner()
 	defer c.stopWorkers()
 	select {
@@ -232,7 +247,7 @@ func (c *Container) Close(ctx context.Context) error {
 		c.stopWorkers()
 		<-c.positionsDone
 	}
-	pushErr := errors.Join(c.closePush(), c.closeBroker())
+	pushErr := errors.Join(consumerErr, c.closePush(), c.closeBroker())
 
 	// The final metric collection still needs the pool for the active trips gauge.
 	defer c.pool.Close()
