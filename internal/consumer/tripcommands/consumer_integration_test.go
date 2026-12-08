@@ -170,19 +170,8 @@ func TestConsumerKafkaPostgresIntegration(t *testing.T) {
 	commands := processedcommands.NewRepository(pool, 3*time.Second)
 	creator := create.NewUseCase(triprepository.NewRepository(pool, 3*time.Second), transaction.NewTransactionManager(pool), slog.New(slog.DiscardHandler), noop.Int64Counter{})
 	handler := createcommand.NewUseCase(creator, commands)
-	processor, err := NewProcessor(handler, dlqWriter, cfg.RequestTimeout, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	processor, err := NewProcessor(handler, dlqWriter, cfg.CommandsDLQTopic, cfg.RequestTimeout, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 	require.NoError(t, err)
-	ready := startTestConsumer(t, cfg, processor)
-	assigned := map[int]bool{}
-	for len(assigned) < len(numbers) {
-		select {
-		case partition := <-ready:
-			assigned[partition] = true
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
-
 	firstBody := validBody()
 	firstBody[driverIDField] = drivers[0].String()
 	first := messageWithBody(t, firstBody)
@@ -203,7 +192,25 @@ func TestConsumerKafkaPostgresIntegration(t *testing.T) {
 		messages[i].Partition = 0
 		messages[i].Offset = 0
 	}
+	lagReader := broker.NewLagReader(cfg)
+	t.Cleanup(lagReader.Close)
+	initialLag, err := lagReader.Lag(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, initialLag)
 	require.NoError(t, sourceWriter.WriteMessages(ctx, messages...))
+	pendingLag, err := lagReader.Lag(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, len(messages), pendingLag)
+	ready := startTestConsumer(t, cfg, processor)
+	assigned := map[int]bool{}
+	for len(assigned) < len(numbers) {
+		select {
+		case partition := <-ready:
+			assigned[partition] = true
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 	firstID := uuid.MustParse(firstBody[commandIDField].(string))
 	secondID := uuid.MustParse(secondBody[commandIDField].(string))
 	busyID := uuid.MustParse(busyBody[commandIDField].(string))
@@ -259,6 +266,7 @@ func TestConsumerKafkaPostgresIntegration(t *testing.T) {
 		return len(values) == 1 && values[0].Error == nil && values[0].CommittedOffset >= busyOffset+2
 	}, 10*time.Second, 50*time.Millisecond)
 
+	require.Eventually(t, func() bool { lag, err := lagReader.Lag(ctx); return err == nil && lag == 0 }, 10*time.Second, 50*time.Millisecond)
 	secondReady := startTestConsumer(t, cfg, processor)
 	var secondPartition int
 	select {

@@ -45,11 +45,11 @@ func (c carrier) Keys() []string {
 }
 
 func New(logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Middleware, error) {
-	server, err := meter.Float64Histogram("rpc.server.duration", metric.WithUnit("s"))
+	server, err := meter.Float64Histogram("rpc.server.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(0.05, 0.1, 0.3, 0.8, 1, 2, 5))
 	if err != nil {
 		return nil, fmt.Errorf("create RPC server duration: %w", err)
 	}
-	client, err := meter.Float64Histogram("rpc.client.duration", metric.WithUnit("s"))
+	client, err := meter.Float64Histogram("rpc.client.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(0.05, 0.1, 0.3, 0.8, 1, 2, 5))
 	if err != nil {
 		return nil, fmt.Errorf("create RPC client duration: %w", err)
 	}

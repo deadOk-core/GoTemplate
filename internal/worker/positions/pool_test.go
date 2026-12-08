@@ -368,8 +368,7 @@ func TestPoolRecoversAndReschedulesAfterPushPanic(t *testing.T) {
 	assert.Equal(t, map[string]int64{resultSuccess: 2, resultError: 1}, f.results(t, positionRequestsMetric))
 	assert.Zero(t, f.gauge(t, activeWorkersMetric))
 	assert.Zero(t, f.gauge(t, queueSizeMetric))
-	var record map[string]any
-	require.NoError(t, json.Unmarshal(f.logs.Bytes(), &record))
+	record := logAtLevel(t, f.logs.Bytes(), "ERROR")
 	assert.Equal(t, "ERROR", record["level"])
 	assert.Equal(t, "trip-service", record["service"])
 	assert.Equal(t, failed.ID.String(), record["trip_id"])
@@ -487,12 +486,24 @@ func TestPoolLinksWorkSpanToItsScan(t *testing.T) {
 	assert.Equal(t, codes.Error, workSpan.Status().Code)
 	require.Len(t, workSpan.Links(), 1)
 	assert.True(t, workSpan.Links()[0].SpanContext.Equal(scanSpan))
-	var record map[string]any
-	require.NoError(t, json.Unmarshal(f.logs.Bytes(), &record))
+	record := logAtLevel(t, f.logs.Bytes(), "WARN")
 	assert.Equal(t, "trip-service", record["service"])
 	assert.Equal(t, "WARN", record["level"])
 	assert.NotEmpty(t, record["time"])
 	assert.NotEmpty(t, record["msg"])
 	assert.Equal(t, workSpan.SpanContext().TraceID().String(), record["trace_id"])
 	assert.Equal(t, workSpan.SpanContext().SpanID().String(), record["span_id"])
+}
+
+func logAtLevel(t *testing.T, data []byte, level string) map[string]any {
+	t.Helper()
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal(line, &record))
+		if record["level"] == level {
+			return record
+		}
+	}
+	t.Fatalf("missing log level %s", level)
+	return nil
 }

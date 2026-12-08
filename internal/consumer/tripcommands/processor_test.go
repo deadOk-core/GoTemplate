@@ -28,7 +28,7 @@ import (
 
 func testProcessor(t *testing.T, creator commandCreator, dlq writer) *Processor {
 	t.Helper()
-	p, err := NewProcessor(creator, dlq, time.Second, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	p, err := NewProcessor(creator, dlq, "trip.commands.v1.dlq", time.Second, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 	require.NoError(t, err)
 	return p
 }
@@ -85,7 +85,7 @@ func TestProcessAndCommit(t *testing.T) {
 			provider := metricSDK.NewMeterProvider(metricSDK.WithReader(reader))
 			defer func() { require.NoError(t, provider.Shutdown(context.Background())) }()
 			var logs bytes.Buffer
-			p, err := NewProcessor(creator, dlq, time.Second, slog.New(slog.NewJSONHandler(&logs, nil)), provider.Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+			p, err := NewProcessor(creator, dlq, "trip.commands.v1.dlq", time.Second, slog.New(slog.NewJSONHandler(&logs, nil)), provider.Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 			require.NoError(t, err)
 			consumer := &Consumer{processor: p}
 			commits := 0
@@ -138,11 +138,11 @@ func TestProcessAndCommit(t *testing.T) {
 					}
 				}
 			}
-			if tt.wantResult == "" {
-				assert.Empty(t, results)
-			} else {
-				assert.Equal(t, map[string]int64{tt.wantResult: 1}, results)
+			expected := map[string]int64{resultOK: 0, resultDuplicate: 0, resultDLQ: 0}
+			if tt.wantResult != "" {
+				expected[tt.wantResult] = 1
 			}
+			assert.Equal(t, expected, results)
 		})
 	}
 }

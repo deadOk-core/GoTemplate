@@ -155,14 +155,19 @@ func checkMetrics(t *testing.T, reader *metric.ManualReader, result string) {
 			case "tripgo.events.published":
 				sum, ok := measurement.Data.(metricdata.Sum[int64])
 				require.True(t, ok)
-				require.Len(t, sum.DataPoints, 1)
-				assert.Equal(t, int64(1), sum.DataPoints[0].Value)
-				value, ok := sum.DataPoints[0].Attributes.Value(attribute.Key("result"))
-				require.True(t, ok)
-				assert.Equal(t, result, value.AsString())
-				eventType, ok := sum.DataPoints[0].Attributes.Value(attribute.Key("event_type"))
-				require.True(t, ok)
-				assert.Equal(t, "trip.completed", eventType.AsString())
+				require.Len(t, sum.DataPoints, 2)
+				counts := map[string]int64{}
+				for _, point := range sum.DataPoints {
+					value, ok := point.Attributes.Value(attribute.Key("result"))
+					require.True(t, ok)
+					counts[value.AsString()] = point.Value
+					eventType, ok := point.Attributes.Value(attribute.Key("event_type"))
+					require.True(t, ok)
+					assert.Equal(t, "trip.completed", eventType.AsString())
+				}
+				expected := map[string]int64{"ok": 0, "error": 0}
+				expected[result] = 1
+				assert.Equal(t, expected, counts)
 				found[measurement.Name] = true
 			case "messaging.publish.duration":
 				histogram, ok := measurement.Data.(metricdata.Histogram[float64])

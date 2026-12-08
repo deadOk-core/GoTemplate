@@ -745,3 +745,71 @@ Kafka → consumer → inbox → PostgreSQL, duplicate, DLQ, следующую 
 и ребаланс двух участников. Тест использует случайную группу с offsets
 на текущем конце штатного топика, свои UUID и удаляет группу и строки БД.
 Произведённые тестовые записи остаются в журнале Kafka до штатного retention.
+
+## Метрики, трейсы и логи — ЛР4
+
+Набор сигналов соответствует `course/homework/docs/observability.md` §4, §6–7.
+Гистограммы rpc.server.duration, rpc.client.duration и
+messaging.publish.duration записывают секунды. Границы бакетов взяты из
+примера лекции 4: 0.05, 0.1, 0.3, 0.8, 1, 2, 5 секунд.
+У RPC остаются rpc.method и числовой rpc.grpc.status_code; у публикаций —
+messaging.destination.name. Длительность и спан publish есть как у события
+завершения, так и у отправки в DLQ.
+
+Серии tripgo.events.published с result=ok/error и event_type=trip.completed,
+а также tripgo.commands.consumed с result=ok/duplicate/dlq инициализируются
+нулевыми прибавлениями из лекции 4. Это позволяет увидеть ожидаемые результаты
+до первой ошибки или команды. Фиктивные наблюдения в гистограммы не добавляются.
+
+tripgo.consumer.lag — ObservableGauge без прикладных лейблов. При сборе метрики
+клиент получает начало и конец каждой партиции TRIP_COMMANDS_TOPIC и committed
+offsets CONSUMER_GROUP у её координатора. Итог — сумма
+`max(0, last_offset - max(committed_offset, first_offset))`.
+Без commit отсчёт начинается с первого доступного offset. Так учитываются
+retention и все участники группы; длина локальной очереди reader не используется.
+Снимки брокера и commit не атомарны, поэтому отрицательная разница ограничена
+нулём. Значение описывает отставание в позициях Kafka.
+
+Весь сбор ограничен BROKER_REQUEST_TIMEOUT. При ошибке брокера callback возвращает
+ошибку без публикации ложного нуля; следующий сбор снова обращается к брокеру.
+Отдельный цикл обработки команд для метрики не создаётся. Клиент lag закрывается
+после финального сбора и shutdown OpenTelemetry SDK.
+
+Старт и остановка сервиса, consumer, циклов партиций, сканера и каждого
+position worker логируются уровнем Info. Восстанавливаемая ошибка присоединения
+к consumer-группе — Warn; отправка в DLQ и невозможность её записи — Error.
+Все записи приложения содержат time, level, msg, service, trace_id и span_id.
+У событий жизненного цикла вне запроса trace_id/span_id пустые; у обработки
+команд, SQL, RPC и публикаций они связываются с текущим спаном.
+Тела сообщений и параметры подключения в логи не записываются.
+
+Проверка на стенде:
+
+1. Получить актуальные адреса через `tripgoctl connect`.
+2. В Grafana Explore выбрать штатный Prometheus. В экспорте точки и имена
+   атрибутов превращаются в подчёркивания, гистограммы имеют суффикс seconds,
+   счётчики — total. Например:
+   `tripgo_consumer_lag{exported_job="tripgo/trip-service"}`,
+   `tripgo_commands_consumed_total{exported_job="tripgo/trip-service"}`,
+   `tripgo_events_published_total{exported_job="tripgo/trip-service"}`,
+   `rpc_server_duration_seconds_count`, `rpc_client_duration_seconds_count`,
+   `messaging_publish_duration_seconds_count`.
+   В штатном exporter job/instance приложения доступны как
+   exported_job/exported_instance; job/instance самого scrape относятся
+   к коллектору. UUID поездок и команд не добавляются в лейблы метрик.
+3. В Jaeger открыть trace_id из лога. У Kafka consume родитель — спан
+   публикации, чей W3C TraceContext был передан заголовками сообщения.
+   У входящего gRPC родитель передаётся metadata, у исходящего push
+   создаётся клиентский спан. Worker сохраняет предусмотренный ЛР3 span link
+   с породившим его сканированием.
+
+Проверка общего Kafka-трейса публикует CreateTripCommand с producer-спаном
+в штатный топик команд из диагностического процесса. В том же трейсе видны
+consume и SQL приложения. Сервис публикует TripCompletedEvent в топик событий;
+маршрутизация контрактов курса сохраняется. DLQ publish — дочерний спан consume;
+исходные key/value/headers, включая первоначальный TraceContext, сохраняются.
+
+Unit-тесты проверяют lag по всем партициям, retention, отсутствие commit,
+догнавшую группу, ошибки координатора/брокера и отсутствие ложной точки при
+ошибке ObservableGauge. Проверяются счётчики результатов, DLQ publish
+(секунды, destination, ошибки спана), RPC и корреляция логов.

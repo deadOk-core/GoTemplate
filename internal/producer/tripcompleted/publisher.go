@@ -46,7 +46,10 @@ func NewPublisher(writer writer, topic string, timeout time.Duration, logger *sl
 	if err != nil {
 		return nil, fmt.Errorf("create published events metric: %w", err)
 	}
-	duration, err := meter.Float64Histogram("messaging.publish.duration", metric.WithUnit("s"))
+	for _, result := range []string{"ok", "error"} {
+		published.Add(context.Background(), 0, metric.WithAttributes(attribute.String("event_type", EventType), attribute.String("result", result)))
+	}
+	duration, err := meter.Float64Histogram("messaging.publish.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(0.05, 0.1, 0.3, 0.8, 1, 2, 5))
 	if err != nil {
 		return nil, fmt.Errorf("create publish duration metric: %w", err)
 	}

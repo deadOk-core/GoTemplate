@@ -55,6 +55,7 @@ type Container struct {
 	shutdownTelemetry func(context.Context) error
 	closePush         func() error
 	closeBroker       func() error
+	closeLag          func()
 	stopScanner       context.CancelFunc
 	stopWorkers       context.CancelFunc
 	positionsDone     <-chan struct{}
@@ -74,6 +75,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	var pool *pgxpool.Pool
 	var closePush func() error
 	var closeBroker func() error
+	var closeLag func()
 	initialized := false
 	defer func() {
 		if !initialized {
@@ -87,6 +89,9 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 			defer cancel()
 			if err := shutdownTelemetry(cleanupCtx); err != nil {
 				logger.WarnContext(cleanupCtx, "cleanup telemetry", "error", err)
+			}
+			if closeLag != nil {
+				closeLag()
 			}
 			if pool != nil {
 				pool.Close()
@@ -134,6 +139,11 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	lagReader := kafka.NewLagReader(cfg.Broker)
+	closeLag = lagReader.Close
+	if err := telemetry.RegisterConsumerLag(lagReader, otel.Meter("trip-service/commands")); err != nil {
+		return nil, err
+	}
 	writer := kafka.NewWriter(cfg.Broker)
 	dlqWriter := kafka.NewTopicWriter(cfg.Broker, cfg.Broker.CommandsDLQTopic)
 	closeBroker = func() error { return errors.Join(writer.Close(), dlqWriter.Close()) }
@@ -201,7 +211,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	processor, err := tripcommands.NewProcessor(commandCreator, dlqWriter, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/commands"), otel.Tracer("trip-service/commands"))
+	processor, err := tripcommands.NewProcessor(commandCreator, dlqWriter, cfg.Broker.CommandsDLQTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/commands"), otel.Tracer("trip-service/commands"))
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +241,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		shutdownTelemetry: shutdownTelemetry,
 		closePush:         closePush,
 		closeBroker:       closeBroker,
+		closeLag:          closeLag,
 		stopScanner:       stopScanner,
 		stopWorkers:       stopWorkers,
 		positionsDone:     positionsDone,
@@ -250,6 +261,7 @@ func (c *Container) Close(ctx context.Context) error {
 	pushErr := errors.Join(consumerErr, c.closePush(), c.closeBroker())
 
 	// The final metric collection still needs the pool for the active trips gauge.
+	defer c.closeLag()
 	defer c.pool.Close()
 	if err := c.shutdownTelemetry(ctx); err != nil {
 		return errors.Join(pushErr, fmt.Errorf("shutdown telemetry: %w", err))

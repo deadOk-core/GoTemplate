@@ -93,6 +93,7 @@ func run(rootCtx context.Context) error {
 	}()
 	app.Logger.InfoContext(ctx, "gRPC server started", "address", cfg.GRPCAddr)
 
+	app.Logger.InfoContext(ctx, "service started")
 	var serveErr error
 
 	select {
@@ -135,6 +136,7 @@ func run(rootCtx context.Context) error {
 	}
 
 	app.Logger.InfoContext(rootCtx, "HTTP and gRPC servers stopped")
+	app.Logger.InfoContext(rootCtx, "service stopped")
 
 	return nil
 }

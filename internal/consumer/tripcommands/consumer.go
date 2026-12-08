@@ -60,7 +60,9 @@ func newConsumer(group group, processor *Processor, logger *slog.Logger, topic s
 }
 
 func (c *Consumer) Run() {
+	c.logger.Info("command consumer started", "topic", c.topic)
 	defer close(c.done)
+	defer c.logger.Info("command consumer stopped", "topic", c.topic)
 	defer c.abort()
 	defer func() {
 		if err := c.group.Close(); err != nil {
@@ -74,7 +76,7 @@ func (c *Consumer) Run() {
 			return
 		}
 		if err != nil {
-			c.logger.Error("join command consumer group failed", "error", err)
+			c.logger.Warn("join command consumer group failed", "error", err)
 			continue
 		}
 		c.startGeneration(generation)
@@ -98,6 +100,8 @@ func (c *Consumer) startGeneration(generation *kafka.Generation) {
 		for _, assignment := range assignments {
 			go func() {
 				defer drained.Done()
+				c.logger.Info("command partition started", "topic", c.topic, "partition", assignment.ID)
+				defer c.logger.Info("command partition stopped", "topic", c.topic, "partition", assignment.ID)
 				fetchCtx, stopFetch := context.WithCancel(generationCtx)
 				defer stopFetch()
 				stopIntake := context.AfterFunc(c.intake, stopFetch)

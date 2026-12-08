@@ -19,20 +19,29 @@ import (
 )
 
 type Processor struct {
-	creator  commandCreator
-	dlq      writer
-	timeout  time.Duration
-	logger   *slog.Logger
-	tracer   trace.Tracer
-	consumed metric.Int64Counter
+	creator         commandCreator
+	dlq             writer
+	timeout         time.Duration
+	dlqTopic        string
+	publishDuration metric.Float64Histogram
+	logger          *slog.Logger
+	tracer          trace.Tracer
+	consumed        metric.Int64Counter
 }
 
-func NewProcessor(creator commandCreator, dlq writer, timeout time.Duration, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Processor, error) {
+func NewProcessor(creator commandCreator, dlq writer, dlqTopic string, timeout time.Duration, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Processor, error) {
 	consumed, err := meter.Int64Counter("tripgo.commands.consumed", metric.WithUnit("{command}"))
 	if err != nil {
 		return nil, fmt.Errorf("create commands consumed metric: %w", err)
 	}
-	return &Processor{creator: creator, dlq: dlq, timeout: timeout, logger: logger, tracer: tracer, consumed: consumed}, nil
+	for _, result := range []string{resultOK, resultDuplicate, resultDLQ} {
+		consumed.Add(context.Background(), 0, metric.WithAttributes(attribute.String("result", result)))
+	}
+	duration, err := meter.Float64Histogram("messaging.publish.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(0.05, 0.1, 0.3, 0.8, 1, 2, 5))
+	if err != nil {
+		return nil, fmt.Errorf("create DLQ publish duration metric: %w", err)
+	}
+	return &Processor{dlqTopic: dlqTopic, publishDuration: duration, creator: creator, dlq: dlq, timeout: timeout, logger: logger, tracer: tracer, consumed: consumed}, nil
 }
 
 func (p *Processor) Process(ctx context.Context, message kafka.Message) (err error) {
@@ -101,10 +110,19 @@ func (p *Processor) deadLetter(ctx context.Context, message kafka.Message, cause
 		kafka.Header{Key: "dlq.original_offset", Value: []byte(strconv.FormatInt(message.Offset, 10))},
 		kafka.Header{Key: "dlq.occurred_at", Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
+	destination := attribute.String("messaging.destination.name", p.dlqTopic)
+	ctx, publishSpan := p.tracer.Start(ctx, "publish", trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(destination))
+	defer publishSpan.End()
+	started := time.Now()
+	defer func() {
+		p.publishDuration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(destination))
+	}()
 	writeCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	err := p.dlq.WriteMessages(writeCtx, kafka.Message{Key: message.Key, Value: message.Value, Headers: headers, Time: message.Time})
 	if err != nil {
+		publishSpan.RecordError(err)
+		publishSpan.SetStatus(codes.Error, "DLQ publish failed")
 		p.logger.ErrorContext(ctx, "send command to DLQ failed", "topic", message.Topic, "partition", message.Partition, "offset", message.Offset, "reason", reason, "command_error", cause, "error", err)
 		return fmt.Errorf("write command to DLQ: %w", err)
 	}
