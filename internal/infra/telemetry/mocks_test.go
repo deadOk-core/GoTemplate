@@ -16,6 +16,45 @@ import (
 	gomock "go.uber.org/mock/gomock"
 )
 
+// MockconsumerLagReader is a mock of consumerLagReader interface.
+type MockconsumerLagReader struct {
+	ctrl     *gomock.Controller
+	recorder *MockconsumerLagReaderMockRecorder
+	isgomock struct{}
+}
+
+// MockconsumerLagReaderMockRecorder is the mock recorder for MockconsumerLagReader.
+type MockconsumerLagReaderMockRecorder struct {
+	mock *MockconsumerLagReader
+}
+
+// NewMockconsumerLagReader creates a new mock instance.
+func NewMockconsumerLagReader(ctrl *gomock.Controller) *MockconsumerLagReader {
+	mock := &MockconsumerLagReader{ctrl: ctrl}
+	mock.recorder = &MockconsumerLagReaderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockconsumerLagReader) EXPECT() *MockconsumerLagReaderMockRecorder {
+	return m.recorder
+}
+
+// Lag mocks base method.
+func (m *MockconsumerLagReader) Lag(arg0 context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Lag", arg0)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Lag indicates an expected call of Lag.
+func (mr *MockconsumerLagReaderMockRecorder) Lag(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Lag", reflect.TypeOf((*MockconsumerLagReader)(nil).Lag), arg0)
+}
+
 // MockactiveTripCounter is a mock of activeTripCounter interface.
 type MockactiveTripCounter struct {
 	ctrl     *gomock.Controller

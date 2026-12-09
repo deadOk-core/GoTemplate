@@ -21,6 +21,10 @@ type txManager interface {
 	Do(ctx context.Context, fn func(context.Context) error) error
 }
 
+type eventPublisher interface {
+	PublishCompleted(ctx context.Context, trip model.Trip) error
+}
+
 type tripCounter interface {
 	Add(ctx context.Context, value int64, options ...metric.AddOption)
 }

@@ -3,6 +3,7 @@ package transaction
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,12 +18,14 @@ type DBTX interface {
 }
 
 type TransactionManager struct {
-	pool *pgxpool.Pool
+	pool         *pgxpool.Pool
+	queryTimeout time.Duration
 }
 
-func NewTransactionManager(pool *pgxpool.Pool) *TransactionManager {
+func NewTransactionManager(pool *pgxpool.Pool, queryTimeout time.Duration) *TransactionManager {
 	return &TransactionManager{
-		pool: pool,
+		pool:         pool,
+		queryTimeout: queryTimeout,
 	}
 }
 
@@ -35,9 +38,11 @@ func (m *TransactionManager) Do(ctx context.Context, fn func(ctx context.Context
 
 	// Открываем транзакцию. Read Committed достаточно для ЛР1: конкурентное
 	// создание защищает уникальный индекс, а завершение защитит условный UPDATE.
-	tx, err := m.pool.BeginTx(ctx, pgx.TxOptions{
+	beginCtx, cancelBegin := context.WithTimeout(ctx, m.queryTimeout)
+	tx, err := m.pool.BeginTx(beginCtx, pgx.TxOptions{
 		IsoLevel: pgx.ReadCommitted,
 	})
+	cancelBegin()
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
@@ -47,7 +52,9 @@ func (m *TransactionManager) Do(ctx context.Context, fn func(ctx context.Context
 	committed := false
 	defer func() {
 		if !committed {
-			_ = tx.Rollback(ctx)
+			rollbackCtx, cancelRollback := context.WithTimeout(context.WithoutCancel(ctx), m.queryTimeout)
+			defer cancelRollback()
+			_ = tx.Rollback(rollbackCtx)
 		}
 	}()
 
@@ -62,7 +69,9 @@ func (m *TransactionManager) Do(ctx context.Context, fn func(ctx context.Context
 	}
 
 	// Все операции завершились успешно — подтверждаем изменения в PostgreSQL.
-	if err := tx.Commit(ctx); err != nil {
+	commitCtx, cancelCommit := context.WithTimeout(ctx, m.queryTimeout)
+	defer cancelCommit()
+	if err := tx.Commit(commitCtx); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 

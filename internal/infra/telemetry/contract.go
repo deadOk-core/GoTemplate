@@ -4,6 +4,10 @@ package telemetry
 
 import "context"
 
+type consumerLagReader interface {
+	Lag(context.Context) (int64, error)
+}
+
 type activeTripCounter interface {
 	CountActive(ctx context.Context) (int64, error)
 }

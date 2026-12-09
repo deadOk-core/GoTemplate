@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+const (
+	PushTransportHTTP = "http"
+	PushTransportGRPC = "grpc"
+)
+
 type PositionsConfig struct {
 	CheckInterval time.Duration
 	StaleAfter    time.Duration
@@ -16,6 +21,8 @@ type PositionsConfig struct {
 }
 
 type PushConfig struct {
+	Transport      string
+	GRPCAddr       string
 	HTTPURL        *url.URL
 	RequestTimeout time.Duration
 }
@@ -43,6 +50,24 @@ func loadPositionsConfig() (PositionsConfig, error) {
 }
 
 func loadPushConfig() (PushConfig, error) {
+	mode := os.Getenv("PUSH_TRANSPORT")
+	if mode == "" {
+		mode = PushTransportGRPC
+	}
+	if mode != PushTransportGRPC && mode != PushTransportHTTP {
+		return PushConfig{}, fmt.Errorf("ENV PUSH_TRANSPORT must be grpc or http")
+	}
+	if mode == PushTransportGRPC {
+		address, err := grpcAddress("PUSH_GRPC_ADDR", false)
+		if err != nil {
+			return PushConfig{}, err
+		}
+		timeout, err := durationOrDefault("PUSH_REQUEST_TIMEOUT", time.Second)
+		if err != nil {
+			return PushConfig{}, err
+		}
+		return PushConfig{Transport: mode, GRPCAddr: address, RequestTimeout: timeout}, nil
+	}
 	address, err := required("PUSH_HTTP_URL")
 	if err != nil {
 		return PushConfig{}, err
@@ -58,7 +83,7 @@ func loadPushConfig() (PushConfig, error) {
 	if err != nil {
 		return PushConfig{}, err
 	}
-	return PushConfig{HTTPURL: endpoint, RequestTimeout: timeout}, nil
+	return PushConfig{Transport: mode, HTTPURL: endpoint, RequestTimeout: timeout}, nil
 }
 
 func durationOrDefault(name string, fallback time.Duration) (time.Duration, error) {
