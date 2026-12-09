@@ -19,6 +19,7 @@ import (
 	"github.com/deadOk-core/GoTemplate/internal/grpc/trip/finish"
 	"github.com/deadOk-core/GoTemplate/internal/grpc/trip/get"
 	"github.com/deadOk-core/GoTemplate/internal/grpc/trip/listpositions"
+	"github.com/deadOk-core/GoTemplate/internal/grpc/trip/watchpositions"
 )
 
 type Server struct {
@@ -30,15 +31,19 @@ type Server struct {
 	finisher *finish.Handler
 	adder    *addposition.Handler
 	lister   *listpositions.Handler
+	watcher  *watchpositions.Handler
 }
 
-func NewServer(creator *create.Handler, getter *get.Handler, finisher *finish.Handler, adder *addposition.Handler, lister *listpositions.Handler, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Server, error) {
+func NewServer(creator *create.Handler, getter *get.Handler, finisher *finish.Handler, adder *addposition.Handler, lister *listpositions.Handler, watcher *watchpositions.Handler, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Server, error) {
 	interceptors, err := middleware.New(logger, meter, tracer)
 	if err != nil {
 		return nil, err
 	}
-	engine := grpclib.NewServer(grpclib.ChainUnaryInterceptor(interceptors.Tracing, interceptors.Logging, interceptors.Metrics, interceptors.Recover))
-	server := &Server{engine: engine, health: health.NewServer(), creator: creator, getter: getter, finisher: finisher, adder: adder, lister: lister}
+	engine := grpclib.NewServer(
+		grpclib.ChainUnaryInterceptor(interceptors.Tracing, interceptors.Logging, interceptors.Metrics, interceptors.Recover),
+		grpclib.ChainStreamInterceptor(interceptors.StreamTracing, interceptors.StreamLogging, interceptors.StreamMetrics, interceptors.StreamRecover),
+	)
+	server := &Server{engine: engine, health: health.NewServer(), creator: creator, getter: getter, finisher: finisher, adder: adder, lister: lister, watcher: watcher}
 	pb.RegisterTripServiceServer(engine, server)
 	healthpb.RegisterHealthServer(engine, server.health)
 	server.health.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
@@ -47,7 +52,14 @@ func NewServer(creator *create.Handler, getter *get.Handler, finisher *finish.Ha
 	return server, nil
 }
 func (s *Server) Serve(listener net.Listener) error { return s.engine.Serve(listener) }
-func (s *Server) GracefulStop()                     { s.health.Shutdown(); s.engine.GracefulStop() }
+func (s *Server) GracefulStop() {
+	if s.watcher != nil {
+		s.watcher.Close()
+	}
+	s.health.Shutdown()
+	s.engine.GracefulStop()
+}
+
 func (s *Server) CreateTrip(ctx context.Context, req *pb.CreateTripRequest) (*pb.Trip, error) {
 	return s.creator.CreateTrip(ctx, req)
 }
@@ -66,4 +78,8 @@ func (s *Server) AddPosition(ctx context.Context, req *pb.AddPositionRequest) (*
 
 func (s *Server) ListPositions(ctx context.Context, req *pb.ListPositionsRequest) (*pb.ListPositionsResponse, error) {
 	return s.lister.ListPositions(ctx, req)
+}
+
+func (s *Server) WatchTripPositions(req *pb.WatchTripPositionsRequest, stream grpclib.ServerStreamingServer[pb.Position]) error {
+	return s.watcher.WatchTripPositions(req, stream)
 }

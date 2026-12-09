@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	watchBufferEnv            = "WATCH_POSITIONS_BUFFER_SIZE"
 	brokerBrokersEnv          = "BROKER_BROKERS"
 	tripEventsTopicEnv        = "TRIP_EVENTS_TOPIC"
 	tripCommandsTopicEnv      = "TRIP_COMMANDS_TOPIC"
@@ -51,6 +52,7 @@ func setValidEnv(t *testing.T) {
 		consumerWorkersEnv:           "",
 		brokerTimeoutEnv:             "",
 		grpcAddrEnv:                  ":9091",
+		watchBufferEnv:               "",
 		pushTransportEnv:             config.PushTransportHTTP,
 		pushGRPCAddrEnv:              "localhost:9095",
 		"LOG_LEVEL":                  "info",
@@ -90,6 +92,7 @@ func TestLoad(t *testing.T) {
 	want := config.Config{
 		HTTPAddr:        ":8080",
 		GRPCAddr:        ":9091",
+		WatchBufferSize: 16,
 		LogLevel:        slog.LevelInfo,
 		ShutdownTimeout: 10 * time.Second,
 		Database: config.DatabaseConfig{

@@ -12,6 +12,7 @@ import (
 type Config struct {
 	HTTPAddr        string
 	GRPCAddr        string
+	WatchBufferSize int
 	ServiceName     string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
@@ -42,6 +43,10 @@ func Load() (Config, error) {
 	}
 
 	cfg.GRPCAddr, err = grpcAddress("GRPC_ADDR", true)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.WatchBufferSize, err = positiveIntOrDefault("WATCH_POSITIONS_BUFFER_SIZE", 16)
 	if err != nil {
 		return Config{}, err
 	}

@@ -46,7 +46,7 @@ func TestServerHealthReflectionAndGracefulStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	getter := NewMocktripGetter(gomock.NewController(t))
-	server, err := grpcapi.NewServer(nil, get.NewHandler(getter), nil, nil, nil, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	server, err := grpcapi.NewServer(nil, get.NewHandler(getter), nil, nil, nil, nil, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 	require.NoError(t, err)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

@@ -22,6 +22,7 @@ import (
 	grpcfinish "github.com/deadOk-core/GoTemplate/internal/grpc/trip/finish"
 	grpcget "github.com/deadOk-core/GoTemplate/internal/grpc/trip/get"
 	grpclist "github.com/deadOk-core/GoTemplate/internal/grpc/trip/listpositions"
+	grpcwatch "github.com/deadOk-core/GoTemplate/internal/grpc/trip/watchpositions"
 	httpapi "github.com/deadOk-core/GoTemplate/internal/http"
 	httpmiddleware "github.com/deadOk-core/GoTemplate/internal/http/middleware"
 	createhandler "github.com/deadOk-core/GoTemplate/internal/http/trip/create"
@@ -42,6 +43,7 @@ import (
 	finishusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/finish"
 	getusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/get"
 	listpositionsusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/listpositions"
+	"github.com/deadOk-core/GoTemplate/internal/usecase/trip/watchpositions"
 	"github.com/deadOk-core/GoTemplate/internal/worker/positions"
 )
 
@@ -159,12 +161,13 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	getUseCase := getusecase.NewUseCase(repository)
 	finishUseCase := finishusecase.NewUseCase(repository, txManager, logger, completed, publisher)
 	createPositionUseCase := createpositionusecase.NewUseCase(repository, txManager, positionPool, savedPositions)
+	positionUpdates := watchpositions.NewUseCase(createPositionUseCase, finishUseCase, getUseCase, cfg.WatchBufferSize)
 	listPositionsUseCase := listpositionsusecase.NewUseCase(repository)
 
 	createHandler := createhandler.NewHandler(createUseCase, logger)
 	getHandler := gethandler.NewHandler(getUseCase, logger)
-	finishHandler := finishhandler.NewHandler(finishUseCase, logger)
-	createPositionHandler := createpositionhandler.NewHandler(createPositionUseCase)
+	finishHandler := finishhandler.NewHandler(positionUpdates, logger)
+	createPositionHandler := createpositionhandler.NewHandler(positionUpdates)
 	listPositionsHandler := listpositionshandler.NewHandler(listPositionsUseCase)
 
 	handler := httpapi.NewHandler(
@@ -204,8 +207,8 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	grpcServer, err := grpcapi.NewServer(
 		grpccreate.NewHandler(createUseCase), grpcget.NewHandler(getUseCase),
-		grpcfinish.NewHandler(finishUseCase), grpcadd.NewHandler(createPositionUseCase),
-		grpclist.NewHandler(listPositionsUseCase), logger, otel.Meter("trip-service/grpc"), otel.Tracer("trip-service/grpc"),
+		grpcfinish.NewHandler(positionUpdates), grpcadd.NewHandler(positionUpdates),
+		grpclist.NewHandler(listPositionsUseCase), grpcwatch.NewHandler(positionUpdates, cfg.ShutdownTimeout), logger, otel.Meter("trip-service/grpc"), otel.Tracer("trip-service/grpc"),
 	)
 	if err != nil {
 		return nil, err

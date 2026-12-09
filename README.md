@@ -570,7 +570,8 @@ tripgoctl environment stop
 
 HTTP и gRPC вызывают одни и те же экземпляры usecase. gRPC слушает обязательный
 `GRPC_ADDR` из env, например `:9091`. Доступны CreateTrip, GetTrip, FinishTrip,
-AddPosition и ListPositions сервиса `tripgo.trip.v1.TripService`.
+AddPosition, ListPositions и server-streaming WatchTripPositions сервиса
+`tripgo.trip.v1.TripService`.
 Включены reflection и `grpc.health.v1.Health`.
 
 | Ошибка | gRPC-код |
@@ -890,4 +891,61 @@ RPC и команде: они дорабатываются в пределах S
 с публикацией события после commit. Они добавлены для Kafka, отдельно от замены
 Push-гейтвея. В пуле воркеров дополнены только события жизненного цикла по
 каталогу наблюдаемости; алгоритм обработки и запросов координат сохранён.
-Server-streaming WatchTripPositions и механизмы ЛР5 в объём ЛР4 не добавлялись.
+Механизмы ЛР5 в объём ЛР4 не добавлялись.
+
+## Дополнительные задания ЛР4
+
+### Сквозная трассировка gRPC и Kafka
+
+W3C TraceContext передаётся в gRPC metadata и Kafka headers. Исходящий
+gRPC-вызов создаёт client span, сервер продолжает его server span.
+Producer создаёт `publish` с `messaging.destination.name` и записывает текущий
+контекст в заголовки; consumer извлекает его перед созданием `consume`.
+SQL-спаны `otelpgx` продолжают контекст consumer. Поля `trace_id` в JSON нет.
+
+Для проверки опубликуйте команду с producer span и W3C-заголовками, затем
+найдите его trace_id в Jaeger: в одном трейсе должны быть `publish → consume →
+INSERT trips`, запросы истории и inbox. Сервис потребляет только команды;
+события завершения предназначены внешним потребителям. Проверки переноса
+контекста есть в тестах middleware, producer и processor; stream RPC также
+проверяется на сохранение родительского trace_id/span_id.
+
+### WatchTripPositions
+
+`WatchTripPositions(WatchTripPositionsRequest) returns (stream Position)`
+принимает `trip_id` и отправляет новые сохранённые координаты без polling.
+
+```bash
+grpcurl -plaintext -d '{"trip_id":"<trip_id>"}' \
+  localhost:9091 tripgo.trip.v1.TripService/WatchTripPositions
+```
+
+Подключите два клиента и сохраните координату через HTTP или gRPC: оба
+получат одну и ту же точку после успешного общего сценария и commit БД.
+Обёртка `internal/usecase/trip/watchpositions` вызывает существующие Create
+и Finish, не дублируя их бизнес-правила. Подписка, сохранение и завершение
+одной поездки упорядочены; операции разных поездок не ждут общий I/O-lock.
+
+У каждого подписчика отдельная очередь. `WATCH_POSITIONS_BUFFER_SIZE`
+задаёт её размер в точках, значение по умолчанию — 16, допустимы только
+положительные числа. Переполнение закрывает соответствующий RPC с
+`RESOURCE_EXHAUSTED`; сохранение и остальные клиенты продолжают работать.
+
+Успешный Finish через любой транспорт закрывает подписки с EOF после
+отправки накопленного буфера. Ожидание ограничено `SHUTDOWN_TIMEOUT`;
+не успевший прочитать клиент получает `RESOURCE_EXHAUSTED`. Подписка на уже
+завершённую поездку сразу заканчивается с EOF. Неизвестная поездка даёт
+`NOT_FOUND`, неверный UUID — `INVALID_ARGUMENT`. При отмене клиента подписка
+удаляется; при остановке сервиса потоки закрываются с `UNAVAILABLE` перед
+`GracefulStop`, включая поток с заблокированной отправкой.
+
+Состояние подписок хранится в памяти текущего процесса и удаляется после
+отключения клиентов и завершения текущих операций. История не переигрывается:
+для неё остаётся ListPositions. Подписка не является долговременной очередью.
+Для stream RPC включены tracing, logging, metrics и recover; длительность
+в `rpc.server.duration` измеряет время всего RPC в секундах.
+
+Тесты в `internal/usecase/trip/watchpositions`, `internal/grpc/watch_test.go`
+и `internal/grpc/trip/watchpositions` проверяют рассылку нескольким клиентам,
+изоляцию поездок, порядок, ошибки сохранения и завершения, переполнение,
+заблокированный Send, cancel, EOF, shutdown, TraceContext, метрики и goleak.
