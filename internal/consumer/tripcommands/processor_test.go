@@ -28,7 +28,7 @@ import (
 
 func testProcessor(t *testing.T, creator commandCreator, dlq writer) *Processor {
 	t.Helper()
-	p, err := NewProcessor(creator, dlq, "trip.commands.v1.dlq", time.Second, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	p, err := NewProcessor(t.Context(), creator, dlq, "trip.commands.v1.dlq", time.Second, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 	require.NoError(t, err)
 	return p
 }
@@ -85,7 +85,7 @@ func TestProcessAndCommit(t *testing.T) {
 			provider := metricSDK.NewMeterProvider(metricSDK.WithReader(reader))
 			defer func() { require.NoError(t, provider.Shutdown(context.Background())) }()
 			var logs bytes.Buffer
-			p, err := NewProcessor(creator, dlq, "trip.commands.v1.dlq", time.Second, slog.New(slog.NewJSONHandler(&logs, nil)), provider.Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+			p, err := NewProcessor(t.Context(), creator, dlq, "trip.commands.v1.dlq", time.Second, slog.New(slog.NewJSONHandler(&logs, nil)), provider.Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 			require.NoError(t, err)
 			consumer := &Consumer{processor: p}
 			commits := 0

@@ -221,7 +221,7 @@ func (noopPositionRequestCanceller) Cancel(context.Context, uuid.UUID) {}
 func TestRepositoryTripPositions(t *testing.T) {
 	pool, repository := newTestRepository(t)
 	ctx := t.Context()
-	manager := transaction.NewTransactionManager(pool)
+	manager := transaction.NewTransactionManager(pool, 5*time.Second)
 	creator := createposition.NewUseCase(repository, manager, noopPositionRequestCanceller{}, noop.Int64Counter{})
 	lister := listpositions.NewUseCase(repository)
 	input := newTestTrip(t, pool)
@@ -278,7 +278,7 @@ func TestRepositoryPositionDuringFinish(t *testing.T) {
 	pool, repository := newTestRepository(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	manager := transaction.NewTransactionManager(pool)
+	manager := transaction.NewTransactionManager(pool, 5*time.Second)
 	creator := createposition.NewUseCase(repository, manager, noopPositionRequestCanceller{}, noop.Int64Counter{})
 	input := newTestTrip(t, pool)
 	_, err := repository.Create(ctx, input)
@@ -342,7 +342,7 @@ func TestRepositoryTransaction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool, repository := newTestRepository(t)
-			manager := transaction.NewTransactionManager(pool)
+			manager := transaction.NewTransactionManager(pool, 5*time.Second)
 			ctx := t.Context()
 			input := newTestTrip(t, pool)
 

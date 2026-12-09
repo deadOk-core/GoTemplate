@@ -29,13 +29,13 @@ type Processor struct {
 	consumed        metric.Int64Counter
 }
 
-func NewProcessor(creator commandCreator, dlq writer, dlqTopic string, timeout time.Duration, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Processor, error) {
+func NewProcessor(ctx context.Context, creator commandCreator, dlq writer, dlqTopic string, timeout time.Duration, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Processor, error) {
 	consumed, err := meter.Int64Counter("tripgo.commands.consumed", metric.WithUnit("{command}"))
 	if err != nil {
 		return nil, fmt.Errorf("create commands consumed metric: %w", err)
 	}
 	for _, result := range []string{resultOK, resultDuplicate, resultDLQ} {
-		consumed.Add(context.Background(), 0, metric.WithAttributes(attribute.String("result", result)))
+		consumed.Add(ctx, 0, metric.WithAttributes(attribute.String("result", result)))
 	}
 	duration, err := meter.Float64Histogram("messaging.publish.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(0.05, 0.1, 0.3, 0.8, 1, 2, 5))
 	if err != nil {
@@ -124,7 +124,7 @@ func (p *Processor) deadLetter(ctx context.Context, message kafka.Message, cause
 		publishSpan.RecordError(err)
 		publishSpan.SetStatus(codes.Error, "DLQ publish failed")
 		p.logger.ErrorContext(ctx, "send command to DLQ failed", "topic", message.Topic, "partition", message.Partition, "offset", message.Offset, "reason", reason, "command_error", cause, "error", err)
-		return fmt.Errorf("write command to DLQ: %w", err)
+		return &dlqWriteError{cause: err}
 	}
 	p.logger.ErrorContext(ctx, "command sent to DLQ", "topic", message.Topic, "partition", message.Partition, "offset", message.Offset, "reason", reason, "error", cause)
 	return nil

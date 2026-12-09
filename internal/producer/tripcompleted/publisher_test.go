@@ -42,7 +42,7 @@ func TestPublisherContractAndTrace(t *testing.T) {
 	traces := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
 	defer func() { require.NoError(t, traces.Shutdown(t.Context())) }()
 	var log bytes.Buffer
-	publisher, err := tripcompleted.NewPublisher(writer, topic, time.Second, slog.New(slog.NewJSONHandler(&log, nil)), meters.Meter("test"), traces.Tracer("test"))
+	publisher, err := tripcompleted.NewPublisher(t.Context(), writer, topic, time.Second, slog.New(slog.NewJSONHandler(&log, nil)), meters.Meter("test"), traces.Tracer("test"))
 	require.NoError(t, err)
 	started := time.Date(2026, 12, 6, 12, 0, 0, 0, time.FixedZone("local", 5*60*60))
 	finished := started.Add(time.Minute)
@@ -113,7 +113,7 @@ func TestPublisherErrorsAreLoggedAndMeasured(t *testing.T) {
 			if failure == timeoutFailure {
 				timeout = time.Millisecond
 			}
-			publisher, err := tripcompleted.NewPublisher(writer, topic, timeout, slog.New(slog.NewJSONHandler(&log, nil)), meters.Meter("test"), traces.Tracer("test"))
+			publisher, err := tripcompleted.NewPublisher(t.Context(), writer, topic, timeout, slog.New(slog.NewJSONHandler(&log, nil)), meters.Meter("test"), traces.Tracer("test"))
 			require.NoError(t, err)
 			finished := time.Now().UTC()
 			trip := model.Trip{ID: uuid.New(), StartedAt: finished.Add(-time.Minute), FinishedAt: &finished}

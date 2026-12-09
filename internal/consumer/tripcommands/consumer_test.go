@@ -181,7 +181,7 @@ func TestRunRecoversGroupAndShutsDown(t *testing.T) {
 	defer goleak.VerifyNone(t, ignore)
 	ctrl := gomock.NewController(t)
 	group := NewMockgroup(ctrl)
-	c := newConsumer(group, nil, slog.New(slog.DiscardHandler), "commands", 1)
+	c := newConsumer(t.Context(), group, nil, slog.New(slog.DiscardHandler), "commands", 1)
 	entered := make(chan struct{})
 	gomock.InOrder(
 		group.EXPECT().Next(c.intake).Return(nil, errors.New("broker unavailable")),
@@ -202,7 +202,7 @@ func TestRunRecoversGroupAndShutsDown(t *testing.T) {
 }
 
 func TestShutdownDeadline(t *testing.T) {
-	c := newConsumer(nil, nil, slog.New(slog.DiscardHandler), "commands", 1)
+	c := newConsumer(t.Context(), nil, nil, slog.New(slog.DiscardHandler), "commands", 1)
 	defer c.abort()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -211,8 +211,8 @@ func TestShutdownDeadline(t *testing.T) {
 }
 
 func TestConsumerConfig(t *testing.T) {
-	_, err := NewConsumer(config.BrokerConfig{}, nil, slog.New(slog.DiscardHandler))
+	_, err := NewConsumer(t.Context(), config.BrokerConfig{}, nil, slog.New(slog.DiscardHandler))
 	require.Error(t, err)
-	_, err = NewConsumer(config.BrokerConfig{ConsumerWorkers: 1}, nil, slog.New(slog.DiscardHandler))
+	_, err = NewConsumer(t.Context(), config.BrokerConfig{ConsumerWorkers: 1}, nil, slog.New(slog.DiscardHandler))
 	require.Error(t, err)
 }

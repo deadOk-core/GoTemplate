@@ -53,7 +53,7 @@ func newFixture(t *testing.T, drivers ...uuid.UUID) fixture {
 	})
 	commands := processedcommands.NewRepository(pool, 5*time.Second)
 	trips := triprepository.NewRepository(pool, 5*time.Second)
-	manager := transaction.NewTransactionManager(pool)
+	manager := transaction.NewTransactionManager(pool, 5*time.Second)
 	creator := create.NewUseCase(trips, manager, slog.New(slog.DiscardHandler), noop.Int64Counter{})
 	return fixture{pool: pool, trips: trips, commands: commands, manager: manager, creator: creator, handler: createcommand.NewUseCase(creator, commands)}
 }

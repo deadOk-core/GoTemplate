@@ -70,7 +70,7 @@ func driverForPartition(t *testing.T, partition int, numbers []int) uuid.UUID {
 
 func startTestConsumer(t *testing.T, cfg config.BrokerConfig, p *Processor) <-chan int {
 	t.Helper()
-	c, err := NewConsumer(cfg, p, slog.New(slog.DiscardHandler))
+	c, err := NewConsumer(t.Context(), cfg, p, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	ready := make(chan int, 32)
 	factory := c.reader
@@ -168,9 +168,9 @@ func TestConsumerKafkaPostgresIntegration(t *testing.T) {
 	dlqWriter := broker.NewTopicWriter(cfg, cfg.CommandsDLQTopic)
 	t.Cleanup(func() { assert.NoError(t, sourceWriter.Close()); assert.NoError(t, dlqWriter.Close()) })
 	commands := processedcommands.NewRepository(pool, 3*time.Second)
-	creator := create.NewUseCase(triprepository.NewRepository(pool, 3*time.Second), transaction.NewTransactionManager(pool), slog.New(slog.DiscardHandler), noop.Int64Counter{})
+	creator := create.NewUseCase(triprepository.NewRepository(pool, 3*time.Second), transaction.NewTransactionManager(pool, 3*time.Second), slog.New(slog.DiscardHandler), noop.Int64Counter{})
 	handler := createcommand.NewUseCase(creator, commands)
-	processor, err := NewProcessor(handler, dlqWriter, cfg.CommandsDLQTopic, cfg.RequestTimeout, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	processor, err := NewProcessor(t.Context(), handler, dlqWriter, cfg.CommandsDLQTopic, cfg.RequestTimeout, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 	require.NoError(t, err)
 	firstBody := validBody()
 	firstBody[driverIDField] = drivers[0].String()

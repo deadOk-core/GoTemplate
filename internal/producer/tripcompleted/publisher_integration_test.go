@@ -64,7 +64,7 @@ func TestPublisherKafkaIntegration(t *testing.T) {
 	require.NoError(t, reader.SetOffset(offset))
 	writer := broker.NewWriter(config.BrokerConfig{Brokers: brokers, EventsTopic: topicName, RequestTimeout: 3 * time.Second})
 	defer func() { require.NoError(t, writer.Close()) }()
-	publisher, err := tripcompleted.NewPublisher(writer, topicName, 3*time.Second, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	publisher, err := tripcompleted.NewPublisher(t.Context(), writer, topicName, 3*time.Second, slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
 	require.NoError(t, err)
 	finished := time.Now().UTC()
 	trip := model.Trip{ID: tripID, UserID: uuid.New(), DriverID: uuid.New(), Price: 1450, StartedAt: finished.Add(-time.Minute), FinishedAt: &finished}

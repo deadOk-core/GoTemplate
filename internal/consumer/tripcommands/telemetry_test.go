@@ -40,7 +40,7 @@ func TestDLQPublishTelemetry(t *testing.T) {
 				return nil
 			})
 			const destination = "trip.commands.v1.dlq"
-			p, err := NewProcessor(NewMockcommandCreator(ctrl), dlq, destination, time.Second, slog.New(slog.DiscardHandler), meters.Meter("test"), traces.Tracer("test"))
+			p, err := NewProcessor(t.Context(), NewMockcommandCreator(ctrl), dlq, destination, time.Second, slog.New(slog.DiscardHandler), meters.Meter("test"), traces.Tracer("test"))
 			require.NoError(t, err)
 			err = p.deadLetter(t.Context(), validMessage(t), errInvalidPayload)
 			if failed {

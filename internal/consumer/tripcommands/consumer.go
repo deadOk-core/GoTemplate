@@ -27,7 +27,7 @@ type Consumer struct {
 	workers   sync.WaitGroup
 }
 
-func NewConsumer(cfg config.BrokerConfig, processor *Processor, logger *slog.Logger) (*Consumer, error) {
+func NewConsumer(ctx context.Context, cfg config.BrokerConfig, processor *Processor, logger *slog.Logger) (*Consumer, error) {
 	if cfg.ConsumerWorkers < 1 {
 		return nil, fmt.Errorf("consumer workers must be positive")
 	}
@@ -39,7 +39,7 @@ func NewConsumer(cfg config.BrokerConfig, processor *Processor, logger *slog.Log
 	if err != nil {
 		return nil, fmt.Errorf("create command consumer group: %w", err)
 	}
-	c := newConsumer(group, processor, logger, cfg.CommandsTopic, cfg.ConsumerWorkers)
+	c := newConsumer(ctx, group, processor, logger, cfg.CommandsTopic, cfg.ConsumerWorkers)
 	c.reader = func(partition int, offset int64) (partitionReader, error) {
 		reader := kafka.NewReader(kafka.ReaderConfig{
 			Brokers: cfg.Brokers, Topic: cfg.CommandsTopic, Partition: partition,
@@ -53,9 +53,9 @@ func NewConsumer(cfg config.BrokerConfig, processor *Processor, logger *slog.Log
 	return c, nil
 }
 
-func newConsumer(group group, processor *Processor, logger *slog.Logger, topic string, workers int) *Consumer {
-	intake, stop := context.WithCancel(context.Background())
-	work, abort := context.WithCancel(context.Background())
+func newConsumer(ctx context.Context, group group, processor *Processor, logger *slog.Logger, topic string, workers int) *Consumer {
+	intake, stop := context.WithCancel(ctx)
+	work, abort := context.WithCancel(context.WithoutCancel(ctx))
 	return &Consumer{group: group, processor: processor, logger: logger, topic: topic, slots: make(chan struct{}, workers), intake: intake, stop: stop, work: work, abort: abort, done: make(chan struct{})}
 }
 
@@ -114,7 +114,7 @@ func (c *Consumer) startGeneration(generation *kafka.Generation) {
 					err = errors.Join(err, reader.Close())
 				}
 				if err != nil && generationCtx.Err() == nil {
-					c.logger.Error("command partition stopped without commit", "partition", assignment.ID, "error", err)
+					c.logPartitionFailure(generationCtx, assignment.ID, err)
 					cancel()
 				}
 			}()

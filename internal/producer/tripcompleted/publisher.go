@@ -41,13 +41,13 @@ type Publisher struct {
 	duration  metric.Float64Histogram
 }
 
-func NewPublisher(writer writer, topic string, timeout time.Duration, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Publisher, error) {
+func NewPublisher(ctx context.Context, writer writer, topic string, timeout time.Duration, logger *slog.Logger, meter metric.Meter, tracer trace.Tracer) (*Publisher, error) {
 	published, err := meter.Int64Counter("tripgo.events.published", metric.WithUnit("{event}"))
 	if err != nil {
 		return nil, fmt.Errorf("create published events metric: %w", err)
 	}
 	for _, result := range []string{"ok", "error"} {
-		published.Add(context.Background(), 0, metric.WithAttributes(attribute.String("event_type", EventType), attribute.String("result", result)))
+		published.Add(ctx, 0, metric.WithAttributes(attribute.String("event_type", EventType), attribute.String("result", result)))
 	}
 	duration, err := meter.Float64Histogram("messaging.publish.duration", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(0.05, 0.1, 0.3, 0.8, 1, 2, 5))
 	if err != nil {

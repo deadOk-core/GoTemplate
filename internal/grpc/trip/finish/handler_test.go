@@ -23,6 +23,7 @@ func TestFinishTrip(t *testing.T) {
 	id := uuid.New()
 	userID, driverID := uuid.New(), uuid.New()
 	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	finishedAt := at.Add(time.Minute)
 	tests := []struct {
 		name string
 		err  error
@@ -43,7 +44,7 @@ func TestFinishTrip(t *testing.T) {
 			if expectedError != nil {
 				expectedError = fmt.Errorf("usecase: %w", expectedError)
 			}
-			useCase.EXPECT().Finish(ctx, id).Return(model.Trip{ID: id, UserID: userID, DriverID: driverID, Status: domaintrip.StatusActive, Price: 1500, StartedAt: at}, expectedError)
+			useCase.EXPECT().Finish(ctx, id).Return(model.Trip{ID: id, UserID: userID, DriverID: driverID, Status: domaintrip.StatusCompleted, Price: 1500, StartedAt: at, FinishedAt: &finishedAt}, expectedError)
 			response, err := handler.NewHandler(useCase).FinishTrip(ctx, &pb.FinishTripRequest{TripId: id.String()})
 			assert.Equal(t, tt.code, status.Code(err))
 			if tt.err != nil {
@@ -59,11 +60,12 @@ func TestFinishTrip(t *testing.T) {
 			assert.Equal(t, userID.String(), response.GetUserId())
 			assert.Equal(t, driverID.String(), response.GetDriverId())
 			assert.Equal(t, int64(1500), response.GetPrice())
-			assert.Equal(t, pb.TripStatus_TRIP_STATUS_ACTIVE, response.GetStatus())
+			assert.Equal(t, pb.TripStatus_TRIP_STATUS_COMPLETED, response.GetStatus())
 			assert.True(t, at.Equal(response.GetStartedAt().AsTime()))
 			require.NotNil(t, response.GetStartPoint())
 			require.NotNil(t, response.GetEndPoint())
-			assert.Nil(t, response.GetFinishedAt())
+			require.NotNil(t, response.GetFinishedAt())
+			assert.True(t, finishedAt.Equal(response.GetFinishedAt().AsTime()))
 			assert.Nil(t, response.GetLastPositionAt())
 		})
 	}

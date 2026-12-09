@@ -147,11 +147,11 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	writer := kafka.NewWriter(cfg.Broker)
 	dlqWriter := kafka.NewTopicWriter(cfg.Broker, cfg.Broker.CommandsDLQTopic)
 	closeBroker = func() error { return errors.Join(writer.Close(), dlqWriter.Close()) }
-	publisher, err := tripcompleted.NewPublisher(writer, cfg.Broker.EventsTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/events"), otel.Tracer("trip-service/events"))
+	publisher, err := tripcompleted.NewPublisher(ctx, writer, cfg.Broker.EventsTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/events"), otel.Tracer("trip-service/events"))
 	if err != nil {
 		return nil, err
 	}
-	txManager := transaction.NewTransactionManager(pool)
+	txManager := transaction.NewTransactionManager(pool, cfg.Database.QueryTimeout)
 
 	createUseCase := createusecase.NewUseCase(repository, txManager, logger, created)
 	commandRepository := processedcommands.NewRepository(pool, cfg.Database.QueryTimeout)
@@ -211,11 +211,11 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	processor, err := tripcommands.NewProcessor(commandCreator, dlqWriter, cfg.Broker.CommandsDLQTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/commands"), otel.Tracer("trip-service/commands"))
+	processor, err := tripcommands.NewProcessor(ctx, commandCreator, dlqWriter, cfg.Broker.CommandsDLQTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/commands"), otel.Tracer("trip-service/commands"))
 	if err != nil {
 		return nil, err
 	}
-	commandConsumer, err := tripcommands.NewConsumer(cfg.Broker, processor, logger)
+	commandConsumer, err := tripcommands.NewConsumer(ctx, cfg.Broker, processor, logger)
 	if err != nil {
 		return nil, err
 	}
