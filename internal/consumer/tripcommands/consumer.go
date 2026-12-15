@@ -31,11 +31,7 @@ func NewConsumer(ctx context.Context, cfg config.BrokerConfig, processor *Proces
 	if cfg.ConsumerWorkers < 1 {
 		return nil, fmt.Errorf("consumer workers must be positive")
 	}
-	group, err := kafka.NewConsumerGroup(kafka.ConsumerGroupConfig{
-		ID: cfg.ConsumerGroup, Brokers: cfg.Brokers, Topics: []string{cfg.CommandsTopic},
-		Dialer: &kafka.Dialer{Timeout: cfg.RequestTimeout}, Timeout: cfg.RequestTimeout,
-		StartOffset: kafka.FirstOffset,
-	})
+	group, err := kafka.NewConsumerGroup(consumerGroupConfig(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("create command consumer group: %w", err)
 	}
@@ -51,6 +47,14 @@ func NewConsumer(ctx context.Context, cfg config.BrokerConfig, processor *Proces
 		return reader, nil
 	}
 	return c, nil
+}
+
+func consumerGroupConfig(cfg config.BrokerConfig) kafka.ConsumerGroupConfig {
+	return kafka.ConsumerGroupConfig{
+		ID: cfg.ConsumerGroup, Brokers: cfg.Brokers, Topics: []string{cfg.CommandsTopic},
+		Dialer: &kafka.Dialer{Timeout: cfg.RequestTimeout}, Timeout: cfg.RequestTimeout,
+		StartOffset: kafka.FirstOffset,
+	}
 }
 
 func newConsumer(ctx context.Context, group group, processor *Processor, logger *slog.Logger, topic string, workers int) *Consumer {

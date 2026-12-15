@@ -44,7 +44,7 @@ func TestListPositions(t *testing.T) {
 			if expectedError != nil {
 				expectedError = fmt.Errorf("usecase: %w", expectedError)
 			}
-			useCase.EXPECT().List(ctx, id).Return([]model.TripPosition{{ID: 7, TripID: id, PositionParams: domaintrip.PositionParams{Latitude: 55, Longitude: 37, RecordedAt: at}}}, expectedError)
+			useCase.EXPECT().List(ctx, id, domaintrip.PositionFilter{}).Return([]model.TripPosition{{ID: 7, TripID: id, PositionParams: domaintrip.PositionParams{Latitude: 55, Longitude: 37, RecordedAt: at}}}, expectedError)
 			response, err := handler.NewHandler(useCase).ListPositions(ctx, &pb.ListPositionsRequest{TripId: id.String()})
 			assert.Equal(t, tt.code, status.Code(err))
 			if tt.err != nil {
@@ -66,8 +66,7 @@ func TestListPositions(t *testing.T) {
 func TestListPositionsRejectsMalformedRequests(t *testing.T) {
 	id := uuid.New()
 
-	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	requests := []*pb.ListPositionsRequest{nil, {}, {TripId: "bad"}, {TripId: id.String(), Limit: -1}, {TripId: id.String(), From: &timestamppb.Timestamp{Nanos: -1}}, {TripId: id.String(), To: &timestamppb.Timestamp{Nanos: -1}}, {TripId: id.String(), From: timestamppb.New(at.Add(time.Hour)), To: timestamppb.New(at)}}
+	requests := []*pb.ListPositionsRequest{nil, {}, {TripId: "bad"}, {TripId: id.String(), From: &timestamppb.Timestamp{Nanos: -1}}, {TripId: id.String(), To: &timestamppb.Timestamp{Nanos: -1}}}
 	for _, request := range requests {
 		useCase := NewMocktripUseCase(gomock.NewController(t))
 		response, err := handler.NewHandler(useCase).ListPositions(t.Context(), request)

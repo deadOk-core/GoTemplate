@@ -16,8 +16,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-
-	"github.com/deadOk-core/GoTemplate/internal/grpc/domainerror"
 )
 
 type Middleware struct {
@@ -64,9 +62,18 @@ func (m *Middleware) Tracing(ctx context.Context, req any, info *grpc.UnaryServe
 	md, _ := metadata.FromIncomingContext(ctx)
 	ctx = propagation.TraceContext{}.Extract(ctx, carrier(md))
 	ctx, span := m.tracer.Start(ctx, info.FullMethod, trace.WithSpanKind(trace.SpanKindServer))
-	defer span.End()
-	ctx = domainerror.WithLogger(ctx, m.logger)
+	rememberPanicContext(ctx)
+	returned := false
+	defer func() {
+		if !returned {
+			span.RecordError(status.Error(codes.Internal, "internal server error"))
+			span.SetAttributes(rpcAttributes(info.FullMethod, status.Error(codes.Internal, "internal server error"))...)
+			span.SetStatus(otelcodes.Error, "Internal")
+		}
+		span.End()
+	}()
 	response, err := next(ctx, req)
+	returned = true
 	span.SetAttributes(rpcAttributes(info.FullMethod, err)...)
 	if err != nil {
 		span.RecordError(err)
@@ -78,21 +85,30 @@ func (m *Middleware) Tracing(ctx context.Context, req any, info *grpc.UnaryServe
 func (m *Middleware) Logging(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 	started := time.Now()
 	response, err := next(ctx, req)
-	m.logger.InfoContext(ctx, "gRPC request handled", "rpc.method", info.FullMethod, "rpc.grpc.status_code", status.Code(err).String(), "duration_ms", float64(time.Since(started).Microseconds())/1000)
+	m.logRequest(ctx, "gRPC request handled", info.FullMethod, started, err)
 	return response, err
 }
 
 func (m *Middleware) Metrics(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 	started := time.Now()
+	returned := false
+	defer func() {
+		if !returned {
+			m.serverDuration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(rpcAttributes(info.FullMethod, status.Error(codes.Internal, "internal server error"))...))
+		}
+	}()
 	response, err := next(ctx, req)
+	returned = true
 	m.serverDuration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(rpcAttributes(info.FullMethod, err)...))
 	return response, err
 }
 
-func (m *Middleware) Recover(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (response any, err error) {
+func (m *Middleware) Recover(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (response any, err error) {
+	scope := &panicContext{ctx: ctx}
+	ctx = context.WithValue(ctx, panicContextKey{}, scope)
 	defer func() {
 		if recover() != nil {
-			m.logger.ErrorContext(ctx, "gRPC request panic", "stack", string(debug.Stack()))
+			m.logger.ErrorContext(scope.ctx, "gRPC request panic", "rpc.method", info.FullMethod, "rpc.grpc.status_code", codes.Internal.String(), "stack", string(debug.Stack()))
 			response = nil
 			err = status.Error(codes.Internal, "internal server error")
 		}

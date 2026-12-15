@@ -13,6 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
+	trip "github.com/deadOk-core/GoTemplate/internal/domain/trip"
 	model "github.com/deadOk-core/GoTemplate/internal/model"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
@@ -43,16 +44,16 @@ func (m *MocktripUseCase) EXPECT() *MocktripUseCaseMockRecorder {
 }
 
 // List mocks base method.
-func (m *MocktripUseCase) List(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error) {
+func (m *MocktripUseCase) List(ctx context.Context, tripID uuid.UUID, filter trip.PositionFilter) ([]model.TripPosition, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "List", ctx, tripID)
+	ret := m.ctrl.Call(m, "List", ctx, tripID, filter)
 	ret0, _ := ret[0].([]model.TripPosition)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // List indicates an expected call of List.
-func (mr *MocktripUseCaseMockRecorder) List(ctx, tripID any) *gomock.Call {
+func (mr *MocktripUseCaseMockRecorder) List(ctx, tripID, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MocktripUseCase)(nil).List), ctx, tripID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MocktripUseCase)(nil).List), ctx, tripID, filter)
 }

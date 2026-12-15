@@ -86,24 +86,31 @@ func startTestConsumer(t *testing.T, cfg config.BrokerConfig, p *Processor) <-ch
 	}
 	go c.Run()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), consumerTestBudget(t, cfg))
 		defer cancel()
 		assert.NoError(t, c.Shutdown(ctx))
 	})
 	return ready
 }
 
+func consumerTestBudget(t *testing.T, cfg config.BrokerConfig) time.Duration {
+	t.Helper()
+	groupCfg := consumerGroupConfig(cfg)
+	require.NoError(t, groupCfg.Validate())
+	return groupCfg.RebalanceTimeout + groupCfg.SessionTimeout + 3*groupCfg.Timeout
+}
+
 func TestConsumerKafkaPostgresIntegration(t *testing.T) {
 	ignore := goleak.IgnoreCurrent()
 	t.Cleanup(func() { goleak.VerifyNone(t, ignore) })
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
 	cfg := config.BrokerConfig{
 		Brokers:          strings.Split(os.Getenv("BROKER_BROKERS"), ","),
 		CommandsTopic:    os.Getenv("TRIP_COMMANDS_TOPIC"),
 		CommandsDLQTopic: os.Getenv("TRIP_COMMANDS_DLQ_TOPIC"),
 		ConsumerGroup:    "lab4-test-" + uuid.NewString(), ConsumerWorkers: 3, RequestTimeout: 3 * time.Second,
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*consumerTestBudget(t, cfg))
+	defer cancel()
 	require.NotEmpty(t, cfg.CommandsTopic)
 	require.NotEmpty(t, cfg.CommandsDLQTopic)
 	databaseURL := os.Getenv("TEST_DATABASE_URL")

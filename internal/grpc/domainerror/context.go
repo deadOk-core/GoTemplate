@@ -2,24 +2,32 @@ package domainerror
 
 import (
 	"context"
-	"log/slog"
+	"errors"
 
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-type loggerKey struct{}
-
-func WithLogger(ctx context.Context, logger *slog.Logger) context.Context {
-	return context.WithValue(ctx, loggerKey{}, logger)
+type operationError struct {
+	cause  error
+	mapped *status.Status
 }
 
-func ErrorContext(ctx context.Context, err error) error {
+func (e *operationError) Error() string              { return e.mapped.Err().Error() }
+func (e *operationError) Unwrap() error              { return e.cause }
+func (e *operationError) GRPCStatus() *status.Status { return e.mapped }
+
+func ErrorContext(_ context.Context, err error) error {
 	mapped := Error(err)
-	if status.Code(mapped) == codes.Internal {
-		if logger, ok := ctx.Value(loggerKey{}).(*slog.Logger); ok {
-			logger.ErrorContext(ctx, "gRPC operation failed", "error", err)
-		}
+	if mapped == nil {
+		return nil
 	}
-	return mapped
+	return &operationError{cause: err, mapped: status.Convert(mapped)}
+}
+
+func Cause(err error) error {
+	var operation *operationError
+	if errors.As(err, &operation) {
+		return operation.cause
+	}
+	return err
 }

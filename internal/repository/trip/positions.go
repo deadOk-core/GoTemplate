@@ -63,12 +63,22 @@ func (r *Repository) InsertPosition(ctx context.Context, position model.TripPosi
 	return position, nil
 }
 
-func (r *Repository) ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error) {
+func (r *Repository) ListPositions(ctx context.Context, tripID uuid.UUID, filter domaintrip.PositionFilter) ([]model.TripPosition, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 
-	query, args, err := sq.Select("id", "latitude", "longitude", "recorded_at").From("trip_positions").
-		Where(sq.Eq{"trip_id": tripID}).OrderBy("recorded_at", "id").PlaceholderFormat(sq.Dollar).ToSql()
+	queryBuilder := sq.Select("id", "latitude", "longitude", "recorded_at").From("trip_positions").
+		Where(sq.Eq{"trip_id": tripID}).OrderBy("recorded_at", "id").PlaceholderFormat(sq.Dollar)
+	if filter.From != nil {
+		queryBuilder = queryBuilder.Where(sq.GtOrEq{"recorded_at": *filter.From})
+	}
+	if filter.To != nil {
+		queryBuilder = queryBuilder.Where(sq.LtOrEq{"recorded_at": *filter.To})
+	}
+	if filter.Limit > 0 {
+		queryBuilder = queryBuilder.Limit(uint64(filter.Limit))
+	}
+	query, args, err := queryBuilder.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build list positions query: %w", err)
 	}

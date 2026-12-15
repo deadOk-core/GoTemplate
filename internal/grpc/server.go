@@ -40,8 +40,8 @@ func NewServer(creator *create.Handler, getter *get.Handler, finisher *finish.Ha
 		return nil, err
 	}
 	engine := grpclib.NewServer(
-		grpclib.ChainUnaryInterceptor(interceptors.Tracing, interceptors.Logging, interceptors.Metrics, interceptors.Recover),
-		grpclib.ChainStreamInterceptor(interceptors.StreamTracing, interceptors.StreamLogging, interceptors.StreamMetrics, interceptors.StreamRecover),
+		grpclib.ChainUnaryInterceptor(interceptors.Recover, interceptors.Tracing, interceptors.Metrics, interceptors.Logging),
+		grpclib.ChainStreamInterceptor(interceptors.StreamRecover, interceptors.StreamTracing, interceptors.StreamMetrics, interceptors.StreamLogging),
 	)
 	server := &Server{engine: engine, health: health.NewServer(), creator: creator, getter: getter, finisher: finisher, adder: adder, lister: lister, watcher: watcher}
 	pb.RegisterTripServiceServer(engine, server)

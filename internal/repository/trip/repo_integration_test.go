@@ -229,7 +229,7 @@ func TestRepositoryTripPositions(t *testing.T) {
 	input.StartedAt = latest.Add(-time.Hour)
 	_, err := repository.Create(ctx, input)
 	require.NoError(t, err)
-	positions, err := lister.List(ctx, input.ID)
+	positions, err := lister.List(ctx, input.ID, domaintrip.PositionFilter{})
 	require.NoError(t, err)
 	assert.Empty(t, positions)
 
@@ -269,7 +269,7 @@ func TestRepositoryTripPositions(t *testing.T) {
 	_, err = creator.Create(ctx, input.ID, recent)
 	require.ErrorIs(t, err, domaintrip.ErrTripCompleted)
 
-	positions, err = lister.List(ctx, input.ID)
+	positions, err = lister.List(ctx, input.ID, domaintrip.PositionFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, []model.TripPosition{second, third, first}, positions)
 }
@@ -315,7 +315,7 @@ func TestRepositoryPositionDuringFinish(t *testing.T) {
 	trip, err := repository.GetByID(t.Context(), input.ID)
 	require.NoError(t, err)
 	assert.Nil(t, trip.LastPositionAt)
-	positions, err := repository.ListPositions(t.Context(), input.ID)
+	positions, err := repository.ListPositions(t.Context(), input.ID, domaintrip.PositionFilter{})
 	require.NoError(t, err)
 	assert.Empty(t, positions)
 }

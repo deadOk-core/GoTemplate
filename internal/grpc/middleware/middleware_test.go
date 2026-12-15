@@ -37,10 +37,10 @@ func TestInterceptorsRecoverTraceAndMeasure(t *testing.T) {
 	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("traceparent", "00-"+traceID+"-"+parent+"-01"))
 	info := &grpc.UnaryServerInfo{FullMethod: "/tripgo.trip.v1.TripService/GetTrip"}
 	for _, panicRequest := range []bool{false, true} {
-		_, err = m.Tracing(ctx, nil, info, func(ctx context.Context, req any) (any, error) {
-			return m.Logging(ctx, req, info, func(ctx context.Context, req any) (any, error) {
+		_, err = m.Recover(ctx, nil, info, func(ctx context.Context, req any) (any, error) {
+			return m.Tracing(ctx, req, info, func(ctx context.Context, req any) (any, error) {
 				return m.Metrics(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-					return m.Recover(ctx, req, info, func(ctx context.Context, _ any) (any, error) {
+					return m.Logging(ctx, req, info, func(ctx context.Context, _ any) (any, error) {
 						require.True(t, apitrace.SpanContextFromContext(ctx).IsValid())
 						if panicRequest {
 							panic("must not escape")

@@ -1,10 +1,7 @@
 package domainerror_test
 
 import (
-	"bytes"
 	"errors"
-	"log/slog"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,16 +12,18 @@ import (
 	"github.com/deadOk-core/GoTemplate/internal/grpc/domainerror"
 )
 
-func TestErrorContextLogsInternalOnce(t *testing.T) {
-	var log bytes.Buffer
-	ctx := domainerror.WithLogger(t.Context(), slog.New(slog.NewJSONHandler(&log, nil)))
-	assert.NoError(t, domainerror.ErrorContext(ctx, nil))
-	assert.Equal(t, codes.NotFound, status.Code(domainerror.ErrorContext(ctx, domaintrip.ErrTripNotFound)))
-	assert.Empty(t, log.String())
-	err := domainerror.ErrorContext(ctx, errors.New("repository failure"))
+func TestErrorContextPreservesCauseAndSafeStatus(t *testing.T) {
+	assert.NoError(t, domainerror.ErrorContext(t.Context(), nil))
+	assert.Nil(t, domainerror.Cause(nil))
+	cause := errors.New("private repository details")
+	err := domainerror.ErrorContext(t.Context(), cause)
 	assert.Equal(t, codes.Internal, status.Code(err))
-	assert.NotContains(t, err.Error(), "repository failure")
-	assert.Equal(t, 1, strings.Count(log.String(), "gRPC operation failed"))
-	assert.Contains(t, log.String(), "repository failure")
-	assert.Equal(t, codes.Internal, status.Code(domainerror.ErrorContext(t.Context(), errors.New("unobserved"))))
+	assert.NotContains(t, err.Error(), cause.Error())
+	assert.ErrorIs(t, err, cause)
+	assert.Equal(t, cause, domainerror.Cause(err))
+	missing := domainerror.ErrorContext(t.Context(), domaintrip.ErrTripNotFound)
+	assert.Equal(t, codes.NotFound, status.Code(missing))
+	assert.ErrorIs(t, missing, domaintrip.ErrTripNotFound)
+	original := status.Error(codes.Unavailable, "unavailable")
+	assert.Equal(t, original, domainerror.Cause(original))
 }

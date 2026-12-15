@@ -583,9 +583,19 @@ AddPosition, ListPositions и server-streaming WatchTripPositions сервиса
 | Внутренняя ошибка | INTERNAL |
 
 У ListPositions границы from/to включительные, limit=0 означает весь результат.
+Фильтр передаётся общему usecase и применяется в PostgreSQL через WHERE/LIMIT,
+порядок — recorded_at, id. Диапазон и лимит проверяет домен; HTTP передаёт
+пустой фильтр и сохраняет выдачу полного маршрута. Хендлер преобразует результат
+через lo.Map.
 Сервер проверяет UUID, наличие сообщений и Timestamp; бизнес-правила остаются
 в usecase. INTERNAL не раскрывает детали клиенту, исходная ошибка записывается
 в лог. Паника перехватывается interceptor’ом, запрос получает INTERNAL.
+Для unary и stream порядок — Recover → Tracing → Metrics → Logging.
+Recover защищает и хендлер, и остальные interceptor'ы; при панике сохраняются
+trace-контекст и статус INTERNAL в наблюдаемости. Server RPC-лог имеет уровень
+Info для OK, Warn для ошибок запроса и Error для INTERNAL/UNKNOWN/DATA_LOSS,
+UNAVAILABLE/DEADLINE_EXCEEDED/RESOURCE_EXHAUSTED. Исходная причина пишется
+один раз в итоговом RPC-логе; клиент получает только безопасный gRPC-статус.
 
 ```bash
 grpcurl -plaintext localhost:9091 list
