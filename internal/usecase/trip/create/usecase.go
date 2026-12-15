@@ -32,6 +32,10 @@ func NewUseCase(
 }
 
 func (u *UseCase) Create(ctx context.Context, params domaintrip.CreateParams) (model.Trip, error) {
+	return u.CreateWithRecord(ctx, params, nil)
+}
+
+func (u *UseCase) CreateWithRecord(ctx context.Context, params domaintrip.CreateParams, record func(context.Context, model.Trip) error) (model.Trip, error) {
 	entity, err := domaintrip.NewTrip(params, time.Now())
 	if err != nil {
 		return model.Trip{}, err
@@ -56,6 +60,9 @@ func (u *UseCase) Create(ctx context.Context, params domaintrip.CreateParams) (m
 			return err
 		}
 
+		if record != nil {
+			return record(txCtx, createdTrip)
+		}
 		return nil
 	})
 	if err != nil {

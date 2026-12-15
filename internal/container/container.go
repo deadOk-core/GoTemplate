@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,8 +14,15 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/deadOk-core/GoTemplate/internal/config"
-	"github.com/deadOk-core/GoTemplate/internal/gateway/push"
+	"github.com/deadOk-core/GoTemplate/internal/consumer/tripcommands"
 	api "github.com/deadOk-core/GoTemplate/internal/generated"
+	grpcapi "github.com/deadOk-core/GoTemplate/internal/grpc"
+	grpcadd "github.com/deadOk-core/GoTemplate/internal/grpc/trip/addposition"
+	grpccreate "github.com/deadOk-core/GoTemplate/internal/grpc/trip/create"
+	grpcfinish "github.com/deadOk-core/GoTemplate/internal/grpc/trip/finish"
+	grpcget "github.com/deadOk-core/GoTemplate/internal/grpc/trip/get"
+	grpclist "github.com/deadOk-core/GoTemplate/internal/grpc/trip/listpositions"
+	grpcwatch "github.com/deadOk-core/GoTemplate/internal/grpc/trip/watchpositions"
 	httpapi "github.com/deadOk-core/GoTemplate/internal/http"
 	httpmiddleware "github.com/deadOk-core/GoTemplate/internal/http/middleware"
 	createhandler "github.com/deadOk-core/GoTemplate/internal/http/trip/create"
@@ -22,24 +30,34 @@ import (
 	finishhandler "github.com/deadOk-core/GoTemplate/internal/http/trip/finish"
 	gethandler "github.com/deadOk-core/GoTemplate/internal/http/trip/get"
 	listpositionshandler "github.com/deadOk-core/GoTemplate/internal/http/trip/listpositions"
+	"github.com/deadOk-core/GoTemplate/internal/infra/kafka"
 	"github.com/deadOk-core/GoTemplate/internal/infra/postgres"
 	"github.com/deadOk-core/GoTemplate/internal/infra/postgres/transaction"
 	"github.com/deadOk-core/GoTemplate/internal/infra/telemetry"
+	"github.com/deadOk-core/GoTemplate/internal/producer/tripcompleted"
+	"github.com/deadOk-core/GoTemplate/internal/repository/processedcommands"
 	triprepository "github.com/deadOk-core/GoTemplate/internal/repository/trip"
 	createusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/create"
+	"github.com/deadOk-core/GoTemplate/internal/usecase/trip/createcommand"
 	createpositionusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/createposition"
 	finishusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/finish"
 	getusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/get"
 	listpositionsusecase "github.com/deadOk-core/GoTemplate/internal/usecase/trip/listpositions"
+	"github.com/deadOk-core/GoTemplate/internal/usecase/trip/watchpositions"
 	"github.com/deadOk-core/GoTemplate/internal/worker/positions"
 )
 
 type Container struct {
 	Server            *http.Server
+	GRPCServer        *grpcapi.Server
+	CommandCreator    *createcommand.UseCase
+	commandConsumer   *tripcommands.Consumer
 	pool              *pgxpool.Pool
 	Logger            *slog.Logger
 	shutdownTelemetry func(context.Context) error
-	pushGateway       *push.Gateway
+	closePush         func() error
+	closeBroker       func() error
+	closeLag          func()
 	stopScanner       context.CancelFunc
 	stopWorkers       context.CancelFunc
 	positionsDone     <-chan struct{}
@@ -57,13 +75,25 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, fmt.Errorf("setup telemetry: %w", err)
 	}
 	var pool *pgxpool.Pool
+	var closePush func() error
+	var closeBroker func() error
+	var closeLag func()
 	initialized := false
 	defer func() {
 		if !initialized {
+			if closeBroker != nil {
+				_ = closeBroker()
+			}
+			if closePush != nil {
+				_ = closePush()
+			}
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 			defer cancel()
 			if err := shutdownTelemetry(cleanupCtx); err != nil {
 				logger.WarnContext(cleanupCtx, "cleanup telemetry", "error", err)
+			}
+			if closeLag != nil {
+				closeLag()
 			}
 			if pool != nil {
 				pool.Close()
@@ -90,7 +120,11 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	pushGateway := push.NewGateway(cfg.Push.HTTPURL, cfg.Push.RequestTimeout)
+	pushGateway, closeGateway, err := newPushGateway(cfg.Push, logger)
+	if err != nil {
+		return nil, err
+	}
+	closePush = closeGateway
 	positionsMeter := otel.Meter("trip-service/positions")
 	savedPositions, err := positionsMeter.Int64Counter("tripgo.positions.saved", metric.WithUnit("{position}"))
 	if err != nil {
@@ -107,18 +141,33 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	txManager := transaction.NewTransactionManager(pool)
+	lagReader := kafka.NewLagReader(cfg.Broker)
+	closeLag = lagReader.Close
+	if err := telemetry.RegisterConsumerLag(lagReader, otel.Meter("trip-service/commands")); err != nil {
+		return nil, err
+	}
+	writer := kafka.NewWriter(cfg.Broker)
+	dlqWriter := kafka.NewTopicWriter(cfg.Broker, cfg.Broker.CommandsDLQTopic)
+	closeBroker = func() error { return errors.Join(writer.Close(), dlqWriter.Close()) }
+	publisher, err := tripcompleted.NewPublisher(ctx, writer, cfg.Broker.EventsTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/events"), otel.Tracer("trip-service/events"))
+	if err != nil {
+		return nil, err
+	}
+	txManager := transaction.NewTransactionManager(pool, cfg.Database.QueryTimeout)
 
 	createUseCase := createusecase.NewUseCase(repository, txManager, logger, created)
+	commandRepository := processedcommands.NewRepository(pool, cfg.Database.QueryTimeout)
+	commandCreator := createcommand.NewUseCase(createUseCase, commandRepository)
 	getUseCase := getusecase.NewUseCase(repository)
-	finishUseCase := finishusecase.NewUseCase(repository, txManager, logger, completed)
+	finishUseCase := finishusecase.NewUseCase(repository, txManager, logger, completed, publisher)
 	createPositionUseCase := createpositionusecase.NewUseCase(repository, txManager, positionPool, savedPositions)
+	positionUpdates := watchpositions.NewUseCase(createPositionUseCase, finishUseCase, getUseCase, cfg.WatchBufferSize)
 	listPositionsUseCase := listpositionsusecase.NewUseCase(repository)
 
 	createHandler := createhandler.NewHandler(createUseCase, logger)
 	getHandler := gethandler.NewHandler(getUseCase, logger)
-	finishHandler := finishhandler.NewHandler(finishUseCase, logger)
-	createPositionHandler := createpositionhandler.NewHandler(createPositionUseCase)
+	finishHandler := finishhandler.NewHandler(positionUpdates, logger)
+	createPositionHandler := createpositionhandler.NewHandler(positionUpdates)
 	listPositionsHandler := listpositionshandler.NewHandler(listPositionsUseCase)
 
 	handler := httpapi.NewHandler(
@@ -156,6 +205,25 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
+	grpcServer, err := grpcapi.NewServer(
+		grpccreate.NewHandler(createUseCase), grpcget.NewHandler(getUseCase),
+		grpcfinish.NewHandler(positionUpdates), grpcadd.NewHandler(positionUpdates),
+		grpclist.NewHandler(listPositionsUseCase), grpcwatch.NewHandler(positionUpdates, cfg.ShutdownTimeout), logger, otel.Meter("trip-service/grpc"), otel.Tracer("trip-service/grpc"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	processor, err := tripcommands.NewProcessor(ctx, commandCreator, dlqWriter, cfg.Broker.CommandsDLQTopic, cfg.Broker.RequestTimeout, logger, otel.Meter("trip-service/commands"), otel.Tracer("trip-service/commands"))
+	if err != nil {
+		return nil, err
+	}
+	commandConsumer, err := tripcommands.NewConsumer(ctx, cfg.Broker, processor, logger)
+	if err != nil {
+		return nil, err
+	}
+	go commandConsumer.Run()
+
 	pollingCtx := context.WithoutCancel(ctx)
 	scanCtx, stopScanner := context.WithCancel(pollingCtx)
 	workerCtx, stopWorkers := context.WithCancel(pollingCtx)
@@ -168,10 +236,15 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 	initialized = true
 	return &Container{
 		Server:            server,
+		GRPCServer:        grpcServer,
+		CommandCreator:    commandCreator,
+		commandConsumer:   commandConsumer,
 		pool:              pool,
 		Logger:            logger,
 		shutdownTelemetry: shutdownTelemetry,
-		pushGateway:       pushGateway,
+		closePush:         closePush,
+		closeBroker:       closeBroker,
+		closeLag:          closeLag,
 		stopScanner:       stopScanner,
 		stopWorkers:       stopWorkers,
 		positionsDone:     positionsDone,
@@ -179,6 +252,7 @@ func NewContainer(ctx context.Context, cfg config.Config) (*Container, error) {
 }
 
 func (c *Container) Close(ctx context.Context) error {
+	consumerErr := c.commandConsumer.Shutdown(ctx)
 	c.stopScanner()
 	defer c.stopWorkers()
 	select {
@@ -187,12 +261,13 @@ func (c *Container) Close(ctx context.Context) error {
 		c.stopWorkers()
 		<-c.positionsDone
 	}
-	c.pushGateway.CloseIdleConnections()
+	pushErr := errors.Join(consumerErr, c.closePush(), c.closeBroker())
 
 	// The final metric collection still needs the pool for the active trips gauge.
+	defer c.closeLag()
 	defer c.pool.Close()
 	if err := c.shutdownTelemetry(ctx); err != nil {
-		return fmt.Errorf("shutdown telemetry: %w", err)
+		return errors.Join(pushErr, fmt.Errorf("shutdown telemetry: %w", err))
 	}
-	return ctx.Err()
+	return errors.Join(pushErr, ctx.Err())
 }

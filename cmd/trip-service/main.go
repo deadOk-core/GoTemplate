@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+
+	grpclib "google.golang.org/grpc"
 
 	"github.com/deadOk-core/GoTemplate/internal/config"
 	"github.com/deadOk-core/GoTemplate/internal/container"
@@ -50,10 +53,26 @@ func run(rootCtx context.Context) error {
 		return fmt.Errorf("create application: %w", err)
 	}
 
-	serverErrors := make(chan error, 1)
+	httpListener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
+	if err != nil {
+		return startupError(rootCtx, app, cfg, fmt.Errorf("listen HTTP: %w", err))
+	}
+	grpcListener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.GRPCAddr)
+	if err != nil {
+		_ = httpListener.Close()
+		return startupError(rootCtx, app, cfg, fmt.Errorf("listen gRPC: %w", err))
+	}
+	serverErrors := make(chan error, 2)
 
 	go func() {
-		serverErrors <- app.Server.ListenAndServe()
+		err := app.Server.Serve(httpListener)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		if err != nil {
+			err = fmt.Errorf("HTTP server error: %w", err)
+		}
+		serverErrors <- err
 	}()
 
 	app.Logger.InfoContext(
@@ -62,16 +81,23 @@ func run(rootCtx context.Context) error {
 		"address", cfg.HTTPAddr,
 	)
 
+	go func() {
+		err := app.GRPCServer.Serve(grpcListener)
+		if errors.Is(err, grpclib.ErrServerStopped) {
+			err = nil
+		}
+		if err != nil {
+			err = fmt.Errorf("gRPC server error: %w", err)
+		}
+		serverErrors <- err
+	}()
+	app.Logger.InfoContext(ctx, "gRPC server started", "address", cfg.GRPCAddr)
+
+	app.Logger.InfoContext(ctx, "service started")
 	var serveErr error
 
 	select {
 	case serveErr = <-serverErrors:
-		if errors.Is(serveErr, http.ErrServerClosed) {
-			serveErr = nil
-		}
-		if serveErr != nil {
-			serveErr = fmt.Errorf("HTTP server error: %w", serveErr)
-		}
 
 	case <-ctx.Done():
 		app.Logger.InfoContext(rootCtx, "shutdown signal received")
@@ -86,12 +112,13 @@ func run(rootCtx context.Context) error {
 	shutdownDone := make(chan error, 1)
 
 	go func() {
-		httpErr := app.Server.Shutdown(shutdownCtx)
-		if httpErr != nil {
-			httpErr = errors.Join(httpErr, app.Server.Close())
+		transportErr := app.Shutdown(shutdownCtx)
+		if shutdownCtx.Err() != nil {
+			shutdownDone <- transportErr
+			return
 		}
 		closeErr := app.Close(shutdownCtx)
-		shutdownDone <- errors.Join(httpErr, closeErr)
+		shutdownDone <- errors.Join(transportErr, closeErr)
 	}()
 
 	select {
@@ -108,7 +135,14 @@ func run(rootCtx context.Context) error {
 		return serveErr
 	}
 
-	app.Logger.InfoContext(rootCtx, "HTTP server stopped")
+	app.Logger.InfoContext(rootCtx, "HTTP and gRPC servers stopped")
+	app.Logger.InfoContext(rootCtx, "service stopped")
 
 	return nil
+}
+
+func startupError(ctx context.Context, app *container.Container, cfg config.Config, cause error) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+	defer cancel()
+	return errors.Join(cause, app.Close(cleanupCtx))
 }

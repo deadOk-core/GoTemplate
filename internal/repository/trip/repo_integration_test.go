@@ -221,7 +221,7 @@ func (noopPositionRequestCanceller) Cancel(context.Context, uuid.UUID) {}
 func TestRepositoryTripPositions(t *testing.T) {
 	pool, repository := newTestRepository(t)
 	ctx := t.Context()
-	manager := transaction.NewTransactionManager(pool)
+	manager := transaction.NewTransactionManager(pool, 5*time.Second)
 	creator := createposition.NewUseCase(repository, manager, noopPositionRequestCanceller{}, noop.Int64Counter{})
 	lister := listpositions.NewUseCase(repository)
 	input := newTestTrip(t, pool)
@@ -229,7 +229,7 @@ func TestRepositoryTripPositions(t *testing.T) {
 	input.StartedAt = latest.Add(-time.Hour)
 	_, err := repository.Create(ctx, input)
 	require.NoError(t, err)
-	positions, err := lister.List(ctx, input.ID)
+	positions, err := lister.List(ctx, input.ID, domaintrip.PositionFilter{})
 	require.NoError(t, err)
 	assert.Empty(t, positions)
 
@@ -269,7 +269,7 @@ func TestRepositoryTripPositions(t *testing.T) {
 	_, err = creator.Create(ctx, input.ID, recent)
 	require.ErrorIs(t, err, domaintrip.ErrTripCompleted)
 
-	positions, err = lister.List(ctx, input.ID)
+	positions, err = lister.List(ctx, input.ID, domaintrip.PositionFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, []model.TripPosition{second, third, first}, positions)
 }
@@ -278,7 +278,7 @@ func TestRepositoryPositionDuringFinish(t *testing.T) {
 	pool, repository := newTestRepository(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	manager := transaction.NewTransactionManager(pool)
+	manager := transaction.NewTransactionManager(pool, 5*time.Second)
 	creator := createposition.NewUseCase(repository, manager, noopPositionRequestCanceller{}, noop.Int64Counter{})
 	input := newTestTrip(t, pool)
 	_, err := repository.Create(ctx, input)
@@ -315,7 +315,7 @@ func TestRepositoryPositionDuringFinish(t *testing.T) {
 	trip, err := repository.GetByID(t.Context(), input.ID)
 	require.NoError(t, err)
 	assert.Nil(t, trip.LastPositionAt)
-	positions, err := repository.ListPositions(t.Context(), input.ID)
+	positions, err := repository.ListPositions(t.Context(), input.ID, domaintrip.PositionFilter{})
 	require.NoError(t, err)
 	assert.Empty(t, positions)
 }
@@ -342,7 +342,7 @@ func TestRepositoryTransaction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool, repository := newTestRepository(t)
-			manager := transaction.NewTransactionManager(pool)
+			manager := transaction.NewTransactionManager(pool, 5*time.Second)
 			ctx := t.Context()
 			input := newTestTrip(t, pool)
 

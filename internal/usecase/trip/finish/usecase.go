@@ -16,6 +16,7 @@ type UseCase struct {
 	txManager  txManager
 	logger     *slog.Logger
 	completed  tripCounter
+	publisher  eventPublisher
 }
 
 func NewUseCase(
@@ -23,12 +24,14 @@ func NewUseCase(
 	txManager txManager,
 	logger *slog.Logger,
 	completed tripCounter,
+	publisher eventPublisher,
 ) *UseCase {
 	return &UseCase{
 		repository: repository,
 		txManager:  txManager,
 		logger:     logger,
 		completed:  completed,
+		publisher:  publisher,
 	}
 }
 
@@ -74,6 +77,8 @@ func (u *UseCase) Finish(ctx context.Context, id uuid.UUID) (model.Trip, error) 
 		"trip completed",
 		"trip_id", finishTrip.ID.String(),
 	)
+
+	_ = u.publisher.PublishCompleted(ctx, finishTrip)
 
 	return finishTrip, nil
 }

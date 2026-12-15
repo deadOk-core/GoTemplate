@@ -74,10 +74,12 @@ func (p *Pool) Run(scanCtx, workerCtx context.Context) {
 
 func (p *Pool) run(scanCtx, workerCtx context.Context, clock ticker) {
 	var workers sync.WaitGroup
-	for range p.settings.Workers {
+	for worker := range p.settings.Workers {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
+			p.logger.InfoContext(workerCtx, "position worker started", "worker", worker)
+			defer p.logger.InfoContext(workerCtx, "position worker stopped", "worker", worker)
 			p.work(workerCtx)
 		}()
 	}
