@@ -19,12 +19,19 @@ import (
 
 func TestUseCaseFinish(t *testing.T) {
 	commitErr := errors.New("cannot commit transaction")
+	publishErr := errors.New("broker unavailable")
 	tests := []struct {
-		name      string
-		status    domaintrip.Status
-		wantErr   error
-		commitErr error
+		name       string
+		status     domaintrip.Status
+		wantErr    error
+		commitErr  error
+		publishErr error
 	}{
+		{
+			name:       "publish error keeps completed trip",
+			status:     domaintrip.StatusActive,
+			publishErr: publishErr,
+		},
 		{
 			name:   "active trip",
 			status: domaintrip.StatusActive,
@@ -48,7 +55,8 @@ func TestUseCaseFinish(t *testing.T) {
 			repository := NewMocktripRepository(ctrl)
 			manager := NewMocktxManager(ctrl)
 			counter := NewMocktripCounter(ctrl)
-			useCase := finishusecase.NewUseCase(repository, manager, slog.New(slog.DiscardHandler), counter)
+			publisher := NewMockeventPublisher(ctrl)
+			useCase := finishusecase.NewUseCase(repository, manager, slog.New(slog.DiscardHandler), counter, publisher)
 
 			ctx := t.Context()
 			if tt.wantErr == nil {
@@ -69,6 +77,7 @@ func TestUseCaseFinish(t *testing.T) {
 			}
 
 			var savedTrip model.Trip
+			committed := false
 
 			manager.EXPECT().
 				Do(ctx, gomock.Any()).
@@ -79,6 +88,7 @@ func TestUseCaseFinish(t *testing.T) {
 					if err := fn(txCtx); err != nil {
 						return err
 					}
+					committed = tt.commitErr == nil
 					return tt.commitErr
 				})
 
@@ -112,6 +122,13 @@ func TestUseCaseFinish(t *testing.T) {
 				)
 			}
 
+			if tt.wantErr == nil {
+				publisher.EXPECT().PublishCompleted(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, trip model.Trip) error {
+					assert.True(t, committed, "publication must follow commit")
+					assert.Equal(t, savedTrip, trip)
+					return tt.publishErr
+				})
+			}
 			result, err := useCase.Finish(ctx, input.ID)
 
 			if tt.wantErr != nil {

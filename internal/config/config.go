@@ -11,12 +11,15 @@ import (
 
 type Config struct {
 	HTTPAddr        string
+	GRPCAddr        string
+	WatchBufferSize int
 	ServiceName     string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 	Database        DatabaseConfig
 	Positions       PositionsConfig
 	Push            PushConfig
+	Broker          BrokerConfig
 	OTLPEndpoint    string
 	OTLPProtocol    string
 }
@@ -35,6 +38,15 @@ func Load() (Config, error) {
 	var err error
 
 	cfg.HTTPAddr, err = required("HTTP_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.GRPCAddr, err = grpcAddress("GRPC_ADDR", true)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.WatchBufferSize, err = positiveIntOrDefault("WATCH_POSITIONS_BUFFER_SIZE", 16)
 	if err != nil {
 		return Config{}, err
 	}
@@ -150,6 +162,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.Push, err = loadPushConfig()
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.Broker, err = loadBrokerConfig()
 	if err != nil {
 		return Config{}, err
 	}

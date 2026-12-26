@@ -13,6 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
+	trip "github.com/deadOk-core/GoTemplate/internal/domain/trip"
 	model "github.com/deadOk-core/GoTemplate/internal/model"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
@@ -58,16 +59,16 @@ func (mr *MocktripRepositoryMockRecorder) GetByID(ctx, tripID any) *gomock.Call 
 }
 
 // ListPositions mocks base method.
-func (m *MocktripRepository) ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error) {
+func (m *MocktripRepository) ListPositions(ctx context.Context, tripID uuid.UUID, filter trip.PositionFilter) ([]model.TripPosition, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListPositions", ctx, tripID)
+	ret := m.ctrl.Call(m, "ListPositions", ctx, tripID, filter)
 	ret0, _ := ret[0].([]model.TripPosition)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListPositions indicates an expected call of ListPositions.
-func (mr *MocktripRepositoryMockRecorder) ListPositions(ctx, tripID any) *gomock.Call {
+func (mr *MocktripRepositoryMockRecorder) ListPositions(ctx, tripID, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPositions", reflect.TypeOf((*MocktripRepository)(nil).ListPositions), ctx, tripID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPositions", reflect.TypeOf((*MocktripRepository)(nil).ListPositions), ctx, tripID, filter)
 }

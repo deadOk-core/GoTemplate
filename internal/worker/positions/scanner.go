@@ -23,6 +23,8 @@ func (t systemTicker) Ticks() <-chan time.Time {
 }
 
 func (p *Pool) scan(ctx context.Context, clock ticker) {
+	p.logger.InfoContext(ctx, "position scanner started")
+	defer p.logger.InfoContext(ctx, "position scanner stopped")
 	defer clock.Stop()
 	ticks := clock.Ticks()
 	for {

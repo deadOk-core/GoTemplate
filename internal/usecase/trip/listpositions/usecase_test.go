@@ -34,9 +34,9 @@ func TestListPositions(t *testing.T) {
 			positions := []model.TripPosition{{ID: 42, TripID: id}}
 			get := repo.EXPECT().GetByID(t.Context(), id).Return(model.Trip{ID: id, Status: domaintrip.StatusCompleted}, tt.tripErr)
 			if tt.tripErr == nil {
-				repo.EXPECT().ListPositions(t.Context(), id).Return(positions, tt.listErr).After(get)
+				repo.EXPECT().ListPositions(t.Context(), id, domaintrip.PositionFilter{}).Return(positions, tt.listErr).After(get)
 			}
-			got, err := useCase.List(t.Context(), id)
+			got, err := useCase.List(t.Context(), id, domaintrip.PositionFilter{})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				assert.Nil(t, got)

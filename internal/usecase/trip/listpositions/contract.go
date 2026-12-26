@@ -7,10 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
+	domaintrip "github.com/deadOk-core/GoTemplate/internal/domain/trip"
 	"github.com/deadOk-core/GoTemplate/internal/model"
 )
 
 type tripRepository interface {
 	GetByID(ctx context.Context, tripID uuid.UUID) (model.Trip, error)
-	ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error)
+	ListPositions(ctx context.Context, tripID uuid.UUID, filter domaintrip.PositionFilter) ([]model.TripPosition, error)
 }

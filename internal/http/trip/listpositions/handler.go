@@ -3,6 +3,7 @@ package listpositions
 import (
 	"context"
 
+	domaintrip "github.com/deadOk-core/GoTemplate/internal/domain/trip"
 	api "github.com/deadOk-core/GoTemplate/internal/generated"
 	httptrip "github.com/deadOk-core/GoTemplate/internal/http/trip"
 )
@@ -16,7 +17,7 @@ func NewHandler(useCase positionUseCase) *Handler {
 }
 
 func (h *Handler) List(ctx context.Context, tripID api.TripId) (api.TripPositionsResponse, error) {
-	positions, err := h.useCase.List(ctx, tripID)
+	positions, err := h.useCase.List(ctx, tripID, domaintrip.PositionFilter{})
 	if err != nil {
 		return api.TripPositionsResponse{}, err
 	}

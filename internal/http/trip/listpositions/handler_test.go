@@ -20,7 +20,7 @@ func TestListPositionsResponse(t *testing.T) {
 	handler := listpositions.NewHandler(useCase)
 	id := uuid.New()
 	point := domaintrip.PositionParams{Latitude: 59.93, Longitude: 30.33, RecordedAt: time.Now()}
-	useCase.EXPECT().List(t.Context(), id).Return([]model.TripPosition{{ID: 42, TripID: id, PositionParams: point}}, nil)
+	useCase.EXPECT().List(t.Context(), id, domaintrip.PositionFilter{}).Return([]model.TripPosition{{ID: 42, TripID: id, PositionParams: point}}, nil)
 
 	response, err := handler.List(t.Context(), id)
 	require.NoError(t, err)
@@ -37,8 +37,8 @@ func TestListPositionsResponseEmptyAndMissing(t *testing.T) {
 	handler := listpositions.NewHandler(useCase)
 	emptyID := uuid.New()
 	missingID := uuid.New()
-	useCase.EXPECT().List(t.Context(), emptyID).Return(nil, nil)
-	useCase.EXPECT().List(t.Context(), missingID).Return(nil, domaintrip.ErrTripNotFound)
+	useCase.EXPECT().List(t.Context(), emptyID, domaintrip.PositionFilter{}).Return(nil, nil)
+	useCase.EXPECT().List(t.Context(), missingID, domaintrip.PositionFilter{}).Return(nil, domaintrip.ErrTripNotFound)
 
 	response, err := handler.List(t.Context(), emptyID)
 	require.NoError(t, err)
